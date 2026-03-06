@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DPDP Policy & Consent Engine — Build Layer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50:  '#f0f7ff',
+              100: '#e0efff',
+              200: '#baddff',
+              500: '#2563eb',
+              600: '#1d4ed8',
+              700: '#1e40af',
+              900: '#1e3a8a',
+            },
+            pacta: {
+              500: '#7c3aed',
+              600: '#6d28d9',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .fade-in { animation: fadeIn 0.25s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .step-line { height: 2px; }
+    .doc-card:hover .card-arrow { transform: translateX(4px); transition: transform 0.2s; }
+    .card-arrow { transition: transform 0.2s; }
+    textarea, input, select { font-family: 'Inter', sans-serif; }
+    .preview-doc { font-family: 'Georgia', serif; font-size: 0.875rem; line-height: 1.6; }
+    .preview-doc h1 { font-size: 1.1rem; font-weight: 700; text-align: center; margin-bottom: 0.25rem; }
+    .preview-doc h2 { font-size: 0.95rem; font-weight: 700; margin-top: 1rem; margin-bottom: 0.25rem; }
+    .preview-doc p { margin-bottom: 0.5rem; }
+    .preview-doc ul { list-style: disc; margin-left: 1.25rem; margin-bottom: 0.5rem; }
+    .preview-doc table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+    .preview-doc th { background: #f3f4f6; padding: 0.4rem 0.6rem; text-align: left; border: 1px solid #d1d5db; font-weight: 600; }
+    .preview-doc td { padding: 0.4rem 0.6rem; border: 1px solid #d1d5db; }
+    .tag { display: inline-block; background: #eff6ff; color: #1d4ed8; border-radius: 9999px; padding: 2px 10px; font-size: 0.7rem; font-weight: 600; }
+    .tag-purple { background: #f5f3ff; color: #6d28d9; }
+    .checkbox-label { display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; }
+    .checkbox-label input[type=checkbox] { margin-top: 3px; accent-color: #2563eb; width: 15px; height: 15px; flex-shrink: 0; }
+    ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #f1f5f9; } ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+<!-- APP ROOT -->
+<div id="app"></div>
+
+<script>
+// ─────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────
+const state = {
+  view: 'dashboard',       // 'dashboard' | 'wizard' | 'preview'
+  lang: 'en',              // 'en' | 'hi'
+  docType: null,           // 'privacy' | 'consent' | 'dpa' | 'retention'
+  step: 1,
+  generated: {},           // { privacy: true, consent: true, ... }
+  form: {
+    // Step 1 — Org Profile
+    orgName: '',
+    orgType: '',
+    orgState: '',
+    programs: [],
+    grievanceOfficer: '',
+    grievanceEmail: '',
+    orgAddress: '',
+    // Step 2 — Data Categories
+    dataTypes: [],
+    sensitiveData: [],
+    // Step 3 — Data Flows
+    collectionMethods: [],
+    thirdParties: [],
+    retentionPeriod: '',
+    // Step 4 — Language & Config
+    primaryLang: 'English',
+    dpaThirdParty: '',
+    dpaThirdPartyRole: '',
+  }
+};
+
+// ─────────────────────────────────────────────
+// I18N
+// ─────────────────────────────────────────────
+const i18n = {
+  en: {
+    appTitle: 'Policy & Consent Engine',
+    appSub: 'DPDP Build Layer — EdZola × Pacta',
+    dashboard: 'Document Dashboard',
+    dashSub: 'Generate DPDP-compliant documents for your organisation in minutes.',
+    generate: 'Generate',
+    regenerate: 'Regenerate',
+    generated: 'Generated',
+    notGenerated: 'Not Generated',
+    docs: {
+      privacy: { title: 'Privacy Notice', desc: 'DPDP-compliant notice explaining what data you collect, why, and how long you keep it.' },
+      consent: { title: 'Consent Form', desc: 'Structured consent capturing form for beneficiaries, donors, or volunteers.' },
+      dpa: { title: 'Data Processing Agreement', desc: 'Agreement with third-party processors — government agencies, vendors, partner NGOs.' },
+      retention: { title: 'Retention Schedule', desc: 'Category-wise data retention periods and disposal methods.' },
+    },
+    steps: ['Organisation Profile', 'Data Categories', 'Data Flows', 'Configuration', 'Preview & Export'],
+    next: 'Next →',
+    back: '← Back',
+    viewPreview: 'Generate & Preview',
+    copyText: 'Copy Text',
+    download: 'Download .txt',
+    backDash: '← Back to Dashboard',
+    copied: 'Copied!',
+  },
+  hi: {
+    appTitle: 'नीति एवं सहमति इंजन',
+    appSub: 'DPDP बिल्ड लेयर — EdZola × Pacta',
+    dashboard: 'दस्तावेज़ डैशबोर्ड',
+    dashSub: 'कुछ मिनटों में अपने संगठन के लिए DPDP-अनुपालन दस्तावेज़ तैयार करें।',
+    generate: 'बनाएं',
+    regenerate: 'दोबारा बनाएं',
+    generated: 'बनाया गया',
+    notGenerated: 'नहीं बनाया',
+    docs: {
+      privacy: { title: 'गोपनीयता नोटिस', desc: 'DPDP-अनुपालन नोटिस जो बताता है कि आप क्या डेटा एकत्र करते हैं।' },
+      consent: { title: 'सहमति पत्र', desc: 'लाभार्थियों, दानदाताओं या स्वयंसेवकों के लिए सहमति फॉर्म।' },
+      dpa: { title: 'डेटा प्रोसेसिंग अनुबंध', desc: 'तृतीय पक्ष प्रोसेसर के साथ अनुबंध।' },
+      retention: { title: 'डेटा प्रतिधारण अनुसूची', desc: 'श्रेणी-वार डेटा प्रतिधारण अवधि।' },
+    },
+    steps: ['संगठन प्रोफ़ाइल', 'डेटा श्रेणियां', 'डेटा प्रवाह', 'कॉन्फ़िगरेशन', 'पूर्वावलोकन और निर्यात'],
+    next: 'आगे →',
+    back: '← वापस',
+    viewPreview: 'बनाएं और पूर्वावलोकन करें',
+    copyText: 'टेक्स्ट कॉपी करें',
+    download: '.txt डाउनलोड करें',
+    backDash: '← डैशबोर्ड पर वापस',
+    copied: 'कॉपी हो गया!',
+  }
+};
+
+const t = (key) => {
+  const keys = key.split('.');
+  let val = i18n[state.lang];
+  for (const k of keys) val = val?.[k];
+  return val || key;
+};
+
+// ─────────────────────────────────────────────
+// DOCUMENT TEMPLATES
+// ─────────────────────────────────────────────
+function generatePrivacyNotice(f, lang) {
+  const date = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
+  const dataList = f.dataTypes.join(', ') || 'personal data as described below';
+  const sensitiveList = f.sensitiveData.length ? f.sensitiveData.join(', ') : null;
+  const thirdList = f.thirdParties.join(', ') || 'None';
+  const methods = f.collectionMethods.join(', ') || 'various channels';
+
+  let hindi = lang === 'Hindi' || lang === 'hi' ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+हिन्दी अनुवाद (संक्षिप्त)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+${f.orgName || '[संगठन का नाम]'} की गोपनीयता नोटिस
+
+हम आपका ${dataList} एकत्र करते हैं। यह डेटा ${f.programs.join(', ') || 'हमारे कार्यक्रमों'} के लिए उपयोग किया जाता है।
+डेटा ${f.retentionPeriod || '[X]'} वर्षों के लिए रखा जाता है।
+शिकायत अधिकारी: ${f.grievanceOfficer || '[नाम]'} — ${f.grievanceEmail || '[ईमेल]'}
+` : '';
+
+  return `PRIVACY NOTICE
+${f.orgName || '[Organisation Name]'}
+
+Effective Date: ${date}
+Version: 1.0 (Generated by DPDP Compliance Stack — Build Layer)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. WHO WE ARE
+
+${f.orgName || '[Organisation Name]'} is a ${f.orgType || '[Organisation Type]'} registered and operating in ${f.orgState || '[State]'}, India. We run programmes in ${f.programs.join(', ') || '[Programme Areas]'}.
+
+Under the Digital Personal Data Protection Act, 2023 (DPDP Act), ${f.orgName || '[Organisation Name]'} acts as the Data Fiduciary for personal data processed in connection with our programmes and operations.
+
+Data Fiduciary Contact:
+  Name: ${f.grievanceOfficer || '[Grievance Officer Name]'}
+  Email: ${f.grievanceEmail || '[grievance@organisation.org]'}
+  Address: ${f.orgAddress || '[Organisation Address]'}
+
+2. WHAT PERSONAL DATA WE COLLECT
+
+We collect the following categories of personal data:
+
+${f.dataTypes.map(d => `  • ${d}`).join('\n') || '  • Personal data as relevant to programme delivery'}
+${sensitiveList ? `\nSpecial Category Data (collected only with explicit consent):\n${f.sensitiveData.map(d => `  • ${d}`).join('\n')}` : ''}
+
+We collect this data through: ${methods}.
+
+3. PURPOSE OF PROCESSING
+
+We process your personal data for the following purposes:
+${f.programs.map(p => `  • ${p} programme delivery and impact measurement`).join('\n') || '  • Programme delivery and impact measurement'}
+  • Legal and regulatory compliance
+  • Donor/funder reporting (in anonymised or aggregated form where possible)
+  • Internal quality assurance and programme improvement
+
+We rely on your consent as the legal basis for processing, obtained at the point of data collection.
+
+4. WHO WE SHARE YOUR DATA WITH
+
+We may share your personal data with:
+${f.thirdParties.map(tp => `  • ${tp}`).join('\n') || '  • No third parties without your explicit consent'}
+
+All third-party data processors are bound by Data Processing Agreements (DPAs) that require them to maintain equivalent data protection standards.
+
+5. HOW LONG WE KEEP YOUR DATA
+
+We retain your personal data for ${f.retentionPeriod || '[X] years'} from the date of collection, or as required by applicable law — whichever is longer. After this period, data is securely deleted or anonymised.
+
+6. YOUR RIGHTS UNDER THE DPDP ACT, 2023
+
+You have the right to:
+  • Access: Request a copy of your personal data held by us
+  • Correction: Request correction of inaccurate or incomplete data
+  • Erasure: Request deletion of your data, subject to legal obligations
+  • Withdrawal of Consent: Withdraw consent at any time (this does not affect lawfulness of prior processing)
+  • Grievance Redressal: Lodge a complaint with our Grievance Officer or the Data Protection Board of India
+
+To exercise your rights, contact: ${f.grievanceEmail || '[grievance@organisation.org]'}
+We will respond within 30 days of receiving your request.
+
+7. DATA SECURITY
+
+We implement appropriate technical and organisational measures to protect your personal data against unauthorised access, loss, or misuse, including access controls, encryption where feasible, and periodic security reviews.
+
+8. CHANGES TO THIS NOTICE
+
+We may update this Privacy Notice. We will inform you of significant changes by email or through our programme communications.
+
+9. GRIEVANCE REDRESSAL
+
+Grievance Officer: ${f.grievanceOfficer || '[Grievance Officer Name]'}
+Email: ${f.grievanceEmail || '[grievance@organisation.org]'}
+Address: ${f.orgAddress || '[Organisation Address]'}
+
+If you are unsatisfied with our response, you may approach the Data Protection Board of India.
+${hindi}`;
+}
+
+function generateConsentForm(f, lang) {
+  const date = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
+  const dataList = f.dataTypes.join(', ') || '[list of data types]';
+  const thirdList = f.thirdParties.join(', ') || 'None';
+
+  let hindi = lang === 'Hindi' || lang === 'hi' ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+हिन्दी अनुवाद — सहमति पत्र
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+मैं, ___________________, ${f.orgName || '[संगठन]'} को अपना व्यक्तिगत डेटा (${dataList}) एकत्र करने और उपयोग करने के लिए स्वेच्छा से सहमति देता/देती हूँ।
+
+उद्देश्य: ${f.programs.join(', ') || '[कार्यक्रम]'}
+डेटा प्रतिधारण: ${f.retentionPeriod || '[X]'} वर्ष
+
+[ ] मैं अपने डेटा के संग्रह और प्रसंस्करण के लिए सहमत हूँ।
+[ ] मैं अपने डेटा को ${thirdList} के साथ साझा करने के लिए सहमत हूँ।
+
+मैं समझता/समझती हूँ कि मैं किसी भी समय ${f.grievanceEmail || '[ईमेल]'} पर लिखकर अपनी सहमति वापस ले सकता/सकती हूँ।
+
+नाम: _______________________    तारीख: ___________
+हस्ताक्षर: ___________________
+` : '';
+
+  return `INFORMED CONSENT FORM
+${f.orgName || '[Organisation Name]'}
+
+Date: ${date}
+Document Reference: CONSENT-${Date.now().toString().slice(-6)}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+INTRODUCTION
+
+${f.orgName || '[Organisation Name]'} (the "Organisation") is committed to protecting your personal data in accordance with the Digital Personal Data Protection Act, 2023. This form explains what data we collect, how we use it, and your rights.
+
+Please read this form carefully before signing. You may ask any questions before giving consent.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+SECTION A — DATA COLLECTED
+
+We will collect the following personal data from you:
+
+${f.dataTypes.map(d => `  ☐  ${d}`).join('\n') || '  ☐  Personal data relevant to programme participation'}
+${f.sensitiveData.length ? `\nSpecial Category Data (requires explicit consent):\n${f.sensitiveData.map(d => `  ☐  ${d}`).join('\n')}` : ''}
+
+SECTION B — PURPOSE OF COLLECTION
+
+Your data will be used for:
+${f.programs.map(p => `  •  ${p} programme delivery, eligibility verification, and impact measurement`).join('\n') || '  •  Programme delivery and impact measurement'}
+  •  Internal records and quality assurance
+  •  Reporting to donors/funders in anonymised or aggregated form
+
+SECTION C — DATA SHARING
+
+Your data may be shared with:
+${f.thirdParties.map(tp => `  •  ${tp}`).join('\n') || '  •  No third parties'}
+
+All third parties are bound by Data Processing Agreements and are prohibited from using your data for any other purpose.
+
+SECTION D — RETENTION
+
+Your data will be retained for ${f.retentionPeriod || '[X] years'} from the date of collection. After this period, it will be securely deleted.
+
+SECTION E — YOUR RIGHTS
+
+You have the right to access, correct, or request deletion of your data. You may withdraw consent at any time by contacting:
+  ${f.grievanceOfficer || '[Grievance Officer]'} — ${f.grievanceEmail || '[grievance@organisation.org]'}
+
+Withdrawing consent will not affect services already delivered.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CONSENT DECLARATION
+
+I, _____________________________ (Full Name), having read and understood the above information, voluntarily provide the following consent:
+
+[ ] I consent to ${f.orgName || '[Organisation Name]'} collecting and processing my personal data as described in Section A and B above.
+
+[ ] I consent to my data being shared with the third parties listed in Section C above, for the purposes stated.
+${f.sensitiveData.length ? `\n[ ] I provide explicit consent to the processing of my special category data (${f.sensitiveData.join(', ')}), understanding the additional sensitivity of this information.\n` : ''}
+
+I understand that:
+  • Providing this consent is voluntary. Withholding consent may affect my eligibility for certain services.
+  • I may withdraw this consent at any time in writing.
+  • This consent was obtained freely and without coercion.
+
+Full Name:    _________________________________
+Relationship: _________________________________  (Self / Guardian / Nominee)
+Guardian Name (if minor): ____________________
+Contact Number: ______________________________
+Signature / Thumb Print: _____________________
+Date:         _________________________________
+Place:        _________________________________
+
+Witnessed by (Organisation Staff):
+Name: ___________________  Designation: ___________________
+Signature: _______________  Date: _________________________
+${hindi}`;
+}
+
+function generateDPA(f, lang) {
+  const date = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
+  const thirdParty = f.dpaThirdParty || '[Third Party / Data Processor Name]';
+  const role = f.dpaThirdPartyRole || '[Nature of Processing]';
+
+  return `DATA PROCESSING AGREEMENT (DPA)
+
+Between:
+  Data Fiduciary: ${f.orgName || '[Organisation Name]'}, ${f.orgState || '[State]'}, India
+  ("Organisation" or "Data Fiduciary")
+
+And:
+  Data Processor: ${thirdParty}
+  ("Processor")
+
+Effective Date: ${date}
+Document Reference: DPA-${Date.now().toString().slice(-6)}
+Generated under: Digital Personal Data Protection Act, 2023 (India)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+WHEREAS:
+
+(a) The Organisation operates programmes in ${f.programs.join(', ') || '[programme areas]'} and processes personal data of beneficiaries, donors, and/or volunteers;
+(b) The Processor provides ${role} services to the Organisation and, in doing so, processes personal data on behalf of the Organisation;
+(c) The Parties wish to set out their respective obligations in relation to the processing of personal data in compliance with the DPDP Act, 2023.
+
+NOW, THEREFORE, the Parties agree as follows:
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. DEFINITIONS
+
+1.1 "Personal Data" means any data about an individual who is identifiable by or in relation to such data.
+1.2 "Processing" means any operation or set of operations performed on Personal Data.
+1.3 "Data Principal" means the individual to whom the Personal Data relates.
+1.4 "DPDP Act" means the Digital Personal Data Protection Act, 2023, and rules thereunder.
+
+2. SCOPE AND NATURE OF PROCESSING
+
+2.1 The Processor shall process Personal Data only:
+  (a) for the purpose of ${role};
+  (b) as instructed in writing by the Organisation;
+  (c) in relation to the following categories of Data Principals: ${f.dataTypes.slice(0,3).join(', ') || 'beneficiaries and programme participants'}.
+
+2.2 The Processor shall not process Personal Data for any purpose other than as specified in this Agreement.
+
+3. OBLIGATIONS OF THE PROCESSOR
+
+The Processor shall:
+3.1 Process Personal Data only on documented instructions from the Organisation, unless required by law;
+3.2 Ensure that persons authorised to process Personal Data have committed to confidentiality;
+3.3 Implement appropriate technical and organisational measures to ensure a level of security appropriate to the risk, including:
+  (a) encryption of Personal Data in transit and at rest where feasible;
+  (b) access controls limiting data access to authorised personnel only;
+  (c) regular testing and evaluation of security measures;
+3.4 Not engage sub-processors without prior written authorisation from the Organisation;
+3.5 Assist the Organisation in fulfilling Data Principal rights (access, correction, erasure, grievance);
+3.6 Delete or return all Personal Data upon termination of this Agreement, at the Organisation's choice;
+3.7 Make available all information necessary to demonstrate compliance with this Agreement.
+
+4. OBLIGATIONS OF THE DATA FIDUCIARY
+
+4.1 The Organisation shall provide the Processor with documented processing instructions;
+4.2 The Organisation shall ensure that Personal Data shared with the Processor has been collected lawfully and with valid consent;
+4.3 The Organisation shall notify the Processor of any changes in applicable law that affect processing obligations.
+
+5. DATA SECURITY
+
+5.1 The Processor shall implement the following minimum security measures:
+  • Role-based access control
+  • Audit logging of all data access events
+  • Incident response procedures
+  • Annual security assessments
+
+5.2 In the event of a Personal Data Breach, the Processor shall notify the Organisation within 72 hours of becoming aware of the breach.
+
+6. SUB-PROCESSING
+
+6.1 The Processor shall not engage any sub-processor without the Organisation's prior written consent.
+6.2 Any approved sub-processor shall be bound by obligations equivalent to those in this Agreement.
+
+7. DATA RETURN AND DELETION
+
+7.1 On termination of this Agreement, the Processor shall, at the Organisation's election:
+  (a) return all Personal Data and copies thereof; or
+  (b) securely delete all Personal Data and provide written certification of deletion.
+7.2 Deletion shall occur within 30 days of termination.
+
+8. AUDIT AND INSPECTION
+
+8.1 The Processor shall permit the Organisation (or its designated auditor) to conduct audits of the Processor's data processing activities upon 14 days' written notice.
+
+9. TERM AND TERMINATION
+
+9.1 This Agreement shall remain in force for the duration of the services agreement between the Parties.
+9.2 Either Party may terminate this Agreement with 30 days' written notice.
+9.3 Obligations regarding Personal Data survival shall survive termination.
+
+10. GOVERNING LAW
+
+This Agreement shall be governed by the laws of India. Any disputes shall be subject to the jurisdiction of courts in ${f.orgState || '[State]'}, India.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+SIGNATURES
+
+For and on behalf of Data Fiduciary:
+  ${f.orgName || '[Organisation Name]'}
+
+  Name: _______________________
+  Designation: _________________
+  Date: ________________________
+  Signature: ___________________
+
+For and on behalf of Data Processor:
+  ${thirdParty}
+
+  Name: _______________________
+  Designation: _________________
+  Date: ________________________
+  Signature: ___________________
+`;
+}
+
+function generateRetentionSchedule(f, lang) {
+  const date = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
+
+  const dataCategories = {
+    'Name': { retention: f.retentionPeriod || '5 years', basis: 'Consent / Programme delivery', disposal: 'Secure deletion' },
+    'Contact information (phone/email/address)': { retention: f.retentionPeriod || '5 years', basis: 'Consent / Programme delivery', disposal: 'Secure deletion' },
+    'Age / Date of Birth': { retention: f.retentionPeriod || '5 years', basis: 'Consent / Eligibility verification', disposal: 'Secure deletion' },
+    'Health / medical data': { retention: '7 years or as per MoHFW guidelines', basis: 'Explicit consent', disposal: 'Secure deletion with audit log' },
+    'Financial / income data': { retention: '7 years (IT Act requirements)', basis: 'Consent / Legal obligation', disposal: 'Secure deletion' },
+    'Location data': { retention: '2 years', basis: 'Consent', disposal: 'Secure deletion' },
+    'Biometric data': { retention: 'Duration of programme + 1 year', basis: 'Explicit consent', disposal: 'Irreversible destruction' },
+    'Academic records': { retention: '5 years post programme completion', basis: 'Consent / Scholarship requirements', disposal: 'Secure deletion' },
+    'Photographs / images': { retention: '3 years', basis: 'Consent', disposal: 'Secure deletion from all storage' },
+    'Volunteer / field worker records': { retention: '5 years post engagement', basis: 'Contractual / Legal', disposal: 'Secure deletion' },
+    'Donor information': { retention: '7 years (FCRA / IT Act)', basis: 'Legal obligation', disposal: 'Secure deletion' },
+    'Disability status': { retention: f.retentionPeriod || '5 years', basis: 'Explicit consent', disposal: 'Secure deletion with audit log' },
+  };
+
+  const relevantTypes = f.dataTypes.length > 0 ? f.dataTypes : Object.keys(dataCategories).slice(0, 5);
+  const sensitiveTypes = f.sensitiveData;
+
+  const rows = relevantTypes.map(dt => {
+    const cat = dataCategories[dt] || { retention: f.retentionPeriod || '5 years', basis: 'Consent', disposal: 'Secure deletion' };
+    return `| ${dt.padEnd(35)} | ${cat.retention.padEnd(30)} | ${cat.disposal.padEnd(32)} | ${cat.basis} |`;
+  });
+
+  return `DATA RETENTION SCHEDULE
+${f.orgName || '[Organisation Name]'}
+
+Effective Date: ${date}
+Review Frequency: Annual
+Document Reference: RET-${Date.now().toString().slice(-6)}
+Governing Law: Digital Personal Data Protection Act, 2023
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. PURPOSE
+
+This Data Retention Schedule establishes the periods for which ${f.orgName || '[Organisation Name]'} retains different categories of personal data, and the procedures for secure disposal once the retention period has elapsed. It applies to all personal data processed by the Organisation in connection with its programmes in ${f.programs.join(', ') || '[programme areas]'}.
+
+2. SCOPE
+
+This Schedule applies to all staff, volunteers, and data processors acting on behalf of the Organisation.
+
+3. RETENTION SCHEDULE
+
++-------------------------------------+--------------------------------+----------------------------------+----------------------------------------+
+| Data Category                       | Retention Period               | Disposal Method                  | Legal / Consent Basis                  |
++-------------------------------------+--------------------------------+----------------------------------+----------------------------------------+
+${rows.join('\n')}
++-------------------------------------+--------------------------------+----------------------------------+----------------------------------------+
+
+4. SPECIAL CATEGORY DATA
+${sensitiveTypes.length > 0 ? `
+The following special category data is processed with explicit consent and subject to heightened protections:
+${sensitiveTypes.map(st => `  • ${st}: Retained for minimum period necessary; reviewed annually; restricted access; deletion certified in writing.`).join('\n')}
+` : `
+  No special category data is currently processed. If this changes, this Schedule must be updated.
+`}
+
+5. DISPOSAL PROCEDURES
+
+5.1 Electronic Data:
+  • Hard drives and storage media: Overwritten using NIST-approved algorithms or physically destroyed
+  • Cloud storage: Permanent deletion with provider-issued confirmation
+  • Backups: Purged within 90 days of primary data deletion
+
+5.2 Physical Data:
+  • Paper records: Cross-cut shredded or destroyed by a certified vendor
+  • Shredding certificates retained for 2 years
+
+5.3 Deletion Log:
+  A log of all data deletions shall be maintained, recording: data category, deletion date, method, and authorising officer. This log shall itself be retained for 3 years.
+
+6. ROLES AND RESPONSIBILITIES
+
+  Data Fiduciary / Designated Officer: ${f.grievanceOfficer || '[Grievance Officer]'}
+  Email: ${f.grievanceEmail || '[grievance@organisation.org]'}
+
+  All staff and processors are responsible for flagging data that has reached its retention limit to the designated officer for disposal.
+
+7. REVIEW AND UPDATE
+
+This Schedule shall be reviewed annually or whenever there is a material change in:
+  (a) the personal data processed by the Organisation;
+  (b) applicable law or regulatory guidance;
+  (c) the Organisation's programmes or data processing activities.
+
+8. NON-COMPLIANCE
+
+Failure to adhere to this Schedule may constitute a breach of the DPDP Act, 2023 and internal data governance policies. Non-compliance should be reported to the Grievance Officer.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Approved by: _________________________
+Designation:  _________________________
+Date:         _________________________
+`;
+}
+
+// ─────────────────────────────────────────────
+// WIZARD FORM CONFIG
+// ─────────────────────────────────────────────
+const DATA_TYPES = [
+  'Name', 'Contact information (phone/email/address)', 'Age / Date of Birth',
+  'Financial / income data', 'Location data', 'Academic records',
+  'Photographs / images', 'Volunteer / field worker records', 'Donor information',
+  'Occupation / employment status',
+];
+const SENSITIVE_DATA = [
+  'Health / medical data', 'Biometric data', 'Disability status',
+  'Caste / tribal identity', 'Religious affiliation',
+];
+const PROGRAMS = ['Education', 'Health', 'Livelihoods', 'Skilling', 'Scholarship', 'Fundraising', 'WASH', 'Agriculture'];
+const ORG_TYPES = ['Section 8 Company', 'Registered Society', 'Trust', 'Social Enterprise', 'CSR Arm', 'Foundation', 'Cooperative'];
+const STATES = ['Andhra Pradesh','Assam','Bihar','Chhattisgarh','Delhi','Gujarat','Haryana','Jharkhand','Karnataka','Kerala','Madhya Pradesh','Maharashtra','Odisha','Punjab','Rajasthan','Tamil Nadu','Telangana','Uttar Pradesh','Uttarakhand','West Bengal'];
+const COLLECTION_METHODS = ['Mobile App', 'WhatsApp', 'Google Forms / Surveys', 'Paper Registers', 'In-person interview', 'CRM / Database', 'Third-party data collection', 'KoBoToolbox / ODK'];
+const THIRD_PARTIES = ['Government Agencies (NITI Aayog, State Depts)', 'Donors / Funders', 'Partner NGOs', 'Technology Vendors / Cloud Providers', 'Auditors / Evaluators', 'Research Organisations', 'Media / Communications Partners'];
+const RETENTION_PERIODS = ['1 year', '2 years', '3 years', '5 years', '7 years', 'Duration of programme', 'Duration of programme + 1 year', 'Duration of programme + 3 years'];
+const LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Marathi', 'Bengali', 'Gujarati'];
+
+// ─────────────────────────────────────────────
+// RENDER HELPERS
+// ─────────────────────────────────────────────
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (typeof c === 'string') e.appendChild(document.createTextNode(c));
+    else if (c) e.appendChild(c);
+  }
+  return e;
+}
+const div = (cls, ...ch) => el('div', { class: cls }, ...ch);
+const span = (cls, txt) => el('span', { class: cls }, txt);
+const p = (cls, txt) => el('p', { class: cls }, txt);
+const h1 = (cls, txt) => el('h1', { class: cls }, txt);
+const h2 = (cls, txt) => el('h2', { class: cls }, txt);
+const btn = (cls, txt, onClick) => el('button', { class: cls, type: 'button', onclick: onClick }, txt);
+
+// ─────────────────────────────────────────────
+// COMPONENTS
+// ─────────────────────────────────────────────
+function Header() {
+  const header = div('bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between sticky top-0 z-50 shadow-sm');
+
+  const left = div('flex items-center gap-3');
+  left.innerHTML = `
+    <div class="flex items-center gap-2">
+      <div class="w-8 h-8 rounded-lg bg-brand-600 flex items-center justify-center">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+        </svg>
+      </div>
+      <div>
+        <div class="font-semibold text-gray-900 text-sm">${t('appTitle')}</div>
+        <div class="text-xs text-gray-500">${t('appSub')}</div>
+      </div>
+    </div>
+  `;
+
+  const right = div('flex items-center gap-3');
+
+  // Back to dashboard button (only in wizard/preview)
+  if (state.view !== 'dashboard') {
+    const backBtn = btn('text-sm text-gray-600 hover:text-gray-900 flex items-center gap-1 border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-50', t('backDash'), () => {
+      state.view = 'dashboard'; render();
+    });
+    right.appendChild(backBtn);
+  }
+
+  // Language toggle
+  const langToggle = div('flex rounded-lg border border-gray-200 overflow-hidden');
+  ['EN', 'HI'].forEach((code, i) => {
+    const isActive = (code === 'EN' && state.lang === 'en') || (code === 'HI' && state.lang === 'hi');
+    const langBtn = btn(
+      `px-3 py-1.5 text-xs font-semibold ${isActive ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`,
+      code,
+      () => { state.lang = code === 'EN' ? 'en' : 'hi'; render(); }
+    );
+    langToggle.appendChild(langBtn);
+  });
+  right.appendChild(langToggle);
+
+  header.appendChild(left);
+  header.appendChild(right);
+  return header;
+}
+
+function DocCard(type) {
+  const info = t(`docs.${type}`);
+  const isGenerated = !!state.generated[type];
+
+  const icons = {
+    privacy: `<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`,
+    consent: `<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>`,
+    dpa: `<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>`,
+    retention: `<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>`,
+  };
+
+  const colors = {
+    privacy: 'text-blue-600 bg-blue-50',
+    consent: 'text-emerald-600 bg-emerald-50',
+    dpa: 'text-violet-600 bg-violet-50',
+    retention: 'text-amber-600 bg-amber-50',
+  };
+
+  const card = div('doc-card bg-white rounded-xl border border-gray-200 p-5 hover:border-brand-500 hover:shadow-md transition-all cursor-pointer flex flex-col gap-4');
+
+  card.innerHTML = `
+    <div class="flex items-start justify-between">
+      <div class="w-11 h-11 rounded-xl ${colors[type]} flex items-center justify-center">${icons[type]}</div>
+      <span class="text-xs font-medium px-2.5 py-1 rounded-full ${isGenerated ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}">
+        ${isGenerated ? '✓ ' + t('generated') : t('notGenerated')}
+      </span>
+    </div>
+    <div>
+      <div class="font-semibold text-gray-900 mb-1">${info.title}</div>
+      <div class="text-sm text-gray-500 leading-relaxed">${info.desc}</div>
+    </div>
+    <button type="button" class="mt-auto flex items-center gap-2 text-sm font-medium text-brand-600 hover:text-brand-700">
+      ${isGenerated ? t('regenerate') : t('generate')}
+      <svg class="card-arrow w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+    </button>
+  `;
+
+  card.addEventListener('click', () => {
+    state.docType = type;
+    state.step = 1;
+    state.view = 'wizard';
+    render();
+  });
+  return card;
+}
+
+function Dashboard() {
+  const wrap = div('max-w-5xl mx-auto px-6 py-8 fade-in');
+
+  const heading = div('mb-8');
+  heading.innerHTML = `
+    <div class="flex items-center gap-2 mb-1">
+      <h1 class="text-2xl font-bold text-gray-900">${t('dashboard')}</h1>
+      <span class="tag">DPDP Act 2023</span>
+    </div>
+    <p class="text-gray-500">${t('dashSub')}</p>
+  `;
+
+  const completedCount = Object.values(state.generated).filter(Boolean).length;
+  const progressBar = div('bg-white rounded-xl border border-gray-200 p-4 mb-8 flex items-center gap-4');
+  progressBar.innerHTML = `
+    <div class="flex-1">
+      <div class="flex justify-between text-sm mb-1.5">
+        <span class="font-medium text-gray-700">Compliance progress</span>
+        <span class="text-gray-500">${completedCount}/4 documents</span>
+      </div>
+      <div class="h-2 bg-gray-100 rounded-full overflow-hidden">
+        <div class="h-2 bg-brand-600 rounded-full transition-all" style="width: ${(completedCount/4)*100}%"></div>
+      </div>
+    </div>
+    <div class="text-lg font-bold text-brand-600">${Math.round((completedCount/4)*100)}%</div>
+  `;
+
+  const grid = div('grid grid-cols-1 sm:grid-cols-2 gap-5');
+  ['privacy', 'consent', 'dpa', 'retention'].forEach(type => grid.appendChild(DocCard(type)));
+
+  // Info footer
+  const infoBox = div('mt-8 bg-blue-50 border border-blue-100 rounded-xl p-4 flex gap-3');
+  infoBox.innerHTML = `
+    <svg class="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    <div class="text-sm text-blue-800">
+      <strong>Prototype — Build Layer v0.1</strong><br>
+      Documents are generated from your inputs using DPDP Act 2023-compliant templates. Start with <strong>Organisation Profile</strong> — your inputs are shared across all 4 documents.
+    </div>
+  `;
+
+  wrap.appendChild(heading);
+  wrap.appendChild(progressBar);
+  wrap.appendChild(grid);
+  wrap.appendChild(infoBox);
+  return wrap;
+}
+
+// ─────────────────────────────────────────────
+// WIZARD STEPS
+// ─────────────────────────────────────────────
+function StepIndicator() {
+  const steps = t('steps');
+  const wrap = div('flex items-center gap-0 mb-8 overflow-x-auto pb-2');
+  steps.forEach((label, i) => {
+    const num = i + 1;
+    const isDone = state.step > num;
+    const isActive = state.step === num;
+
+    const stepEl = div('flex items-center gap-0 flex-shrink-0');
+
+    const circle = div(`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${isDone ? 'bg-brand-600 text-white' : isActive ? 'bg-brand-600 text-white ring-4 ring-brand-100' : 'bg-gray-100 text-gray-400'}`);
+    circle.innerHTML = isDone ? `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>` : `${num}`;
+
+    const labelEl = span(`text-xs font-medium ml-2 hidden sm:block ${isActive ? 'text-brand-600' : isDone ? 'text-gray-600' : 'text-gray-400'}`, label);
+
+    stepEl.appendChild(circle);
+    stepEl.appendChild(labelEl);
+    wrap.appendChild(stepEl);
+
+    if (i < steps.length - 1) {
+      const line = div(`step-line flex-1 min-w-6 mx-2 rounded ${isDone ? 'bg-brand-400' : 'bg-gray-200'}`);
+      wrap.appendChild(line);
+    }
+  });
+  return wrap;
+}
+
+function FormField(label, child, hint) {
+  const wrap = div('mb-5');
+  const lbl = el('label', { class: 'block text-sm font-medium text-gray-700 mb-1.5' }, label);
+  wrap.appendChild(lbl);
+  wrap.appendChild(child);
+  if (hint) wrap.appendChild(p('text-xs text-gray-400 mt-1', hint));
+  return wrap;
+}
+
+function TextInput(key, placeholder) {
+  const input = el('input', {
+    class: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent',
+    type: 'text',
+    placeholder: placeholder || '',
+    value: state.form[key] || '',
+  });
+  input.addEventListener('input', e => { state.form[key] = e.target.value; });
+  return input;
+}
+
+function SelectInput(key, options) {
+  const select = el('select', {
+    class: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500',
+  });
+  const defOpt = el('option', { value: '' }, '— Select —');
+  select.appendChild(defOpt);
+  options.forEach(opt => {
+    const o = el('option', { value: opt, ...(state.form[key] === opt ? { selected: '' } : {}) }, opt);
+    select.appendChild(o);
+  });
+  select.addEventListener('change', e => { state.form[key] = e.target.value; });
+  return select;
+}
+
+function CheckboxGroup(key, options) {
+  const wrap = div('grid grid-cols-1 sm:grid-cols-2 gap-2');
+  options.forEach(opt => {
+    const isChecked = (state.form[key] || []).includes(opt);
+    const lbl = el('label', { class: 'checkbox-label text-sm text-gray-700 bg-gray-50 rounded-lg px-3 py-2 hover:bg-blue-50 cursor-pointer border border-gray-200 hover:border-brand-300' });
+    const chk = el('input', { type: 'checkbox', ...(isChecked ? { checked: '' } : {}) });
+    chk.addEventListener('change', e => {
+      const arr = state.form[key] || [];
+      if (e.target.checked) { state.form[key] = [...arr, opt]; }
+      else { state.form[key] = arr.filter(x => x !== opt); }
+    });
+    lbl.appendChild(chk);
+    lbl.appendChild(document.createTextNode(opt));
+    wrap.appendChild(lbl);
+  });
+  return wrap;
+}
+
+function Step1() {
+  const wrap = div('fade-in');
+  const t1 = div('text-sm font-semibold text-gray-900 mb-4 flex items-center gap-2');
+  t1.innerHTML = `<span class="w-6 h-6 bg-brand-100 text-brand-700 rounded-full text-xs flex items-center justify-center font-bold">1</span> Organisation Profile`;
+  wrap.appendChild(t1);
+
+  const grid = div('grid grid-cols-1 sm:grid-cols-2 gap-x-5');
+  grid.appendChild(FormField('Organisation Name *', TextInput('orgName', 'e.g. Asha Foundation')));
+  grid.appendChild(FormField('Organisation Type *', SelectInput('orgType', ORG_TYPES)));
+  grid.appendChild(FormField('State of Registration *', SelectInput('orgState', STATES)));
+  grid.appendChild(FormField('Grievance Officer Name *', TextInput('grievanceOfficer', 'e.g. Priya Mehta')));
+  grid.appendChild(FormField('Grievance Officer Email *', TextInput('grievanceEmail', 'grievance@yourorg.org')));
+
+  const addrWrap = div('sm:col-span-2');
+  const addrInput = el('input', {
+    class: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500',
+    type: 'text',
+    placeholder: 'e.g. 12 MG Road, Bengaluru, Karnataka 560001',
+    value: state.form.orgAddress || '',
+  });
+  addrInput.addEventListener('input', e => { state.form.orgAddress = e.target.value; });
+  addrWrap.appendChild(FormField('Organisation Address', addrInput));
+  grid.appendChild(addrWrap);
+
+  wrap.appendChild(grid);
+
+  const programLabel = el('label', { class: 'block text-sm font-medium text-gray-700 mb-1.5' }, 'Programme Areas *');
+  const programHint = p('text-xs text-gray-400 mb-2', 'Select all that apply — these will appear in your documents.');
+  wrap.appendChild(programLabel);
+  wrap.appendChild(programHint);
+  wrap.appendChild(CheckboxGroup('programs', PROGRAMS));
+  return wrap;
+}
+
+function Step2() {
+  const wrap = div('fade-in');
+  const t1 = div('text-sm font-semibold text-gray-900 mb-1 flex items-center gap-2');
+  t1.innerHTML = `<span class="w-6 h-6 bg-brand-100 text-brand-700 rounded-full text-xs flex items-center justify-center font-bold">2</span> Data Categories`;
+
+  const sub = p('text-sm text-gray-500 mb-4 ml-8', 'What personal data does your organisation collect?');
+  wrap.appendChild(t1);
+  wrap.appendChild(sub);
+
+  const sectionA = div('mb-6');
+  sectionA.innerHTML = `<div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Standard Personal Data</div>`;
+  sectionA.appendChild(CheckboxGroup('dataTypes', DATA_TYPES));
+  wrap.appendChild(sectionA);
+
+  const sectionB = div('mt-6 pt-6 border-t border-gray-100');
+  sectionB.innerHTML = `
+    <div class="flex items-center gap-2 mb-1">
+      <div class="text-xs font-semibold text-gray-500 uppercase tracking-wide">Special Category Data</div>
+      <span class="tag tag-purple">Requires Explicit Consent</span>
+    </div>
+    <p class="text-xs text-gray-400 mb-3">Check only if you collect these. Special category data has stricter DPDP obligations.</p>
+  `;
+  sectionB.appendChild(CheckboxGroup('sensitiveData', SENSITIVE_DATA));
+  wrap.appendChild(sectionB);
+  return wrap;
+}
+
+function Step3() {
+  const wrap = div('fade-in');
+  const t1 = div('text-sm font-semibold text-gray-900 mb-1 flex items-center gap-2');
+  t1.innerHTML = `<span class="w-6 h-6 bg-brand-100 text-brand-700 rounded-full text-xs flex items-center justify-center font-bold">3</span> Data Flows`;
+  const sub = p('text-sm text-gray-500 mb-4 ml-8', 'How is data collected and where does it go?');
+  wrap.appendChild(t1);
+  wrap.appendChild(sub);
+
+  const sec1 = div('mb-6');
+  sec1.innerHTML = `<div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Collection Methods</div>`;
+  sec1.appendChild(CheckboxGroup('collectionMethods', COLLECTION_METHODS));
+  wrap.appendChild(sec1);
+
+  const sec2 = div('mb-6 pt-6 border-t border-gray-100');
+  sec2.innerHTML = `<div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Third Parties You Share Data With</div>`;
+  sec2.appendChild(CheckboxGroup('thirdParties', THIRD_PARTIES));
+  wrap.appendChild(sec2);
+
+  const sec3 = div('pt-6 border-t border-gray-100');
+  sec3.innerHTML = `<div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Data Retention Period</div>`;
+  sec3.appendChild(SelectInput('retentionPeriod', RETENTION_PERIODS));
+  wrap.appendChild(sec3);
+  return wrap;
+}
+
+function Step4() {
+  const wrap = div('fade-in');
+  const t1 = div('text-sm font-semibold text-gray-900 mb-1 flex items-center gap-2');
+  t1.innerHTML = `<span class="w-6 h-6 bg-brand-100 text-brand-700 rounded-full text-xs flex items-center justify-center font-bold">4</span> Document Configuration`;
+  const sub = p('text-sm text-gray-500 mb-4 ml-8', 'Final details for your document.');
+  wrap.appendChild(t1);
+  wrap.appendChild(sub);
+
+  wrap.appendChild(FormField('Primary Language', SelectInput('primaryLang', LANGUAGES), 'Document will be generated in English + this language.'));
+
+  if (state.docType === 'dpa') {
+    const dpaBanner = div('bg-violet-50 border border-violet-200 rounded-lg p-4 mb-5 text-sm text-violet-800');
+    dpaBanner.innerHTML = `<strong>DPA Details</strong> — Provide the third-party processor for this agreement.`;
+    wrap.appendChild(dpaBanner);
+    wrap.appendChild(FormField('Third-Party Processor Name *', TextInput('dpaThirdParty', 'e.g. AWS India, Salesforce, Government of Karnataka')));
+    wrap.appendChild(FormField('Nature of Processing *', TextInput('dpaThirdPartyRole', 'e.g. Cloud hosting, CRM services, data entry')));
+  }
+
+  const summaryBox = div('mt-6 bg-gray-50 rounded-xl border border-gray-200 p-4');
+  summaryBox.innerHTML = `
+    <div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Your Inputs Summary</div>
+    <div class="grid grid-cols-2 gap-y-2 text-sm">
+      <span class="text-gray-500">Organisation</span><span class="font-medium text-gray-800">${state.form.orgName || '—'}</span>
+      <span class="text-gray-500">Type</span><span class="font-medium text-gray-800">${state.form.orgType || '—'}</span>
+      <span class="text-gray-500">State</span><span class="font-medium text-gray-800">${state.form.orgState || '—'}</span>
+      <span class="text-gray-500">Programmes</span><span class="font-medium text-gray-800">${state.form.programs.join(', ') || '—'}</span>
+      <span class="text-gray-500">Data Types</span><span class="font-medium text-gray-800">${state.form.dataTypes.length} selected</span>
+      <span class="text-gray-500">Retention</span><span class="font-medium text-gray-800">${state.form.retentionPeriod || '—'}</span>
+    </div>
+  `;
+  wrap.appendChild(summaryBox);
+  return wrap;
+}
+
+function Step5() {
+  const wrap = div('fade-in');
+
+  // Generate the document
+  let docText = '';
+  const lang = state.form.primaryLang;
+  if (state.docType === 'privacy') docText = generatePrivacyNotice(state.form, lang);
+  else if (state.docType === 'consent') docText = generateConsentForm(state.form, lang);
+  else if (state.docType === 'dpa') docText = generateDPA(state.form, lang);
+  else if (state.docType === 'retention') docText = generateRetentionSchedule(state.form, lang);
+  state.generated[state.docType] = true;
+
+  const header = div('flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4');
+  const docName = t(`docs.${state.docType}.title`);
+  header.innerHTML = `
+    <div>
+      <div class="text-sm font-semibold text-gray-900">Preview: ${docName}</div>
+      <div class="text-xs text-gray-400">${state.form.orgName || '[Organisation]'} · Generated ${new Date().toLocaleDateString('en-IN')}</div>
+    </div>
+  `;
+
+  const actions = div('flex gap-2 flex-wrap');
+
+  const copyBtn = btn('text-sm px-3 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1.5', t('copyText'), () => {
+    navigator.clipboard.writeText(docText).then(() => {
+      copyBtn.textContent = t('copied');
+      setTimeout(() => { copyBtn.textContent = t('copyText'); }, 2000);
+    });
+  });
+
+  const dlBtn = btn('text-sm px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 flex items-center gap-1.5', t('download'), () => {
+    const blob = new Blob([docText], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.docType}-${state.form.orgName || 'document'}.txt`;
+    a.click();
+  });
+  actions.appendChild(copyBtn);
+  actions.appendChild(dlBtn);
+  header.appendChild(actions);
+  wrap.appendChild(header);
+
+  const previewBox = div('bg-white rounded-xl border border-gray-200 overflow-hidden');
+  const previewInner = div('p-5 overflow-y-auto max-h-[55vh]');
+  previewInner.style.maxHeight = 'calc(100vh - 340px)';
+
+  const pre = el('pre', { class: 'text-xs text-gray-700 whitespace-pre-wrap font-mono leading-relaxed' }, docText);
+  previewInner.appendChild(pre);
+  previewBox.appendChild(previewInner);
+  wrap.appendChild(previewBox);
+
+  const successBanner = div('mt-4 bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3 flex items-center gap-2 text-sm text-emerald-800');
+  successBanner.innerHTML = `
+    <svg class="w-4 h-4 text-emerald-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+    <span>Document generated. In production, this would be reviewed by Pacta's legal-tech engine and exported as a signed PDF.</span>
+  `;
+  wrap.appendChild(successBanner);
+  return wrap;
+}
+
+// ─────────────────────────────────────────────
+// WIZARD VIEW
+// ─────────────────────────────────────────────
+function Wizard() {
+  const wrap = div('max-w-3xl mx-auto px-6 py-8 fade-in');
+
+  // Page title
+  const titleRow = div('mb-6');
+  const docInfo = t(`docs.${state.docType}`);
+  titleRow.innerHTML = `
+    <div class="flex items-center gap-2 mb-1">
+      <button onclick="javascript:void(0)" id="backDashBtn" class="text-gray-400 hover:text-gray-700">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+      </button>
+      <h2 class="text-xl font-bold text-gray-900">${docInfo.title}</h2>
+    </div>
+    <p class="text-sm text-gray-500 ml-7">${docInfo.desc}</p>
+  `;
+  wrap.appendChild(titleRow);
+  wrap.querySelector('#backDashBtn').addEventListener('click', () => { state.view = 'dashboard'; render(); });
+
+  wrap.appendChild(StepIndicator());
+
+  // Step content
+  const card = div('bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6');
+  if (state.step === 1) card.appendChild(Step1());
+  else if (state.step === 2) card.appendChild(Step2());
+  else if (state.step === 3) card.appendChild(Step3());
+  else if (state.step === 4) card.appendChild(Step4());
+  else if (state.step === 5) card.appendChild(Step5());
+  wrap.appendChild(card);
+
+  // Navigation
+  const navRow = div('flex justify-between items-center');
+  if (state.step > 1) {
+    const backBtn = btn('px-4 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50', t('back'), () => {
+      state.step--; render();
+    });
+    navRow.appendChild(backBtn);
+  } else {
+    navRow.appendChild(div(''));
+  }
+
+  if (state.step < 5) {
+    const nextLabel = state.step === 4 ? t('viewPreview') : t('next');
+    const nextBtn = btn('px-5 py-2 rounded-lg bg-brand-600 text-white text-sm font-semibold hover:bg-brand-700 flex items-center gap-2', nextLabel, () => {
+      state.step++; render();
+    });
+    navRow.appendChild(nextBtn);
+  } else {
+    const doneBtn = btn('px-5 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700', '✓ Done — Back to Dashboard', () => {
+      state.view = 'dashboard'; render();
+    });
+    navRow.appendChild(doneBtn);
+  }
+
+  wrap.appendChild(navRow);
+  return wrap;
+}
+
+// ─────────────────────────────────────────────
+// MAIN RENDER
+// ─────────────────────────────────────────────
+function render() {
+  const app = document.getElementById('app');
+  app.innerHTML = '';
+  app.appendChild(Header());
+
+  const main = div('');
+  if (state.view === 'dashboard') main.appendChild(Dashboard());
+  else if (state.view === 'wizard') main.appendChild(Wizard());
+  app.appendChild(main);
+}
+
+render();
+</script>
+</body>
+</html>
