@@ -1,0 +1,6 @@
+# Claude local settings (may contain personal config)
+.claude/settings.local.json
+.claude/memory/
+
+# OS
+.DS_Store

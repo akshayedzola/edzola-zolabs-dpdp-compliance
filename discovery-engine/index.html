@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DPDP Data Discovery Engine — Edzola</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: #f1f5f9; margin: 0; }
+    .typing-dot { width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; display: inline-block; margin: 0 2px; animation: bounce 1.2s infinite; }
+    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes bounce { 0%,60%,100%{transform:translateY(0)} 30%{transform:translateY(-5px)} }
+    .fade-in { animation: fadeIn 0.3s ease-out; }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+    .chat-area { height: calc(100vh - 220px); overflow-y: auto; scroll-behavior: smooth; }
+    .sidebar-item { transition: background 0.15s; }
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+/* ═══════════════════════════════════════════════════
+   CONSTANTS
+═══════════════════════════════════════════════════ */
+const SENS = {
+  P1: { label: 'Sensitive Personal Data', short: 'P1', bg: '#FEE2E2', text: '#991B1B', ring: '#FCA5A5', dot: '#EF4444' },
+  P2: { label: 'Personal Data',           short: 'P2', bg: '#FEF3C7', text: '#92400E', ring: '#FCD34D', dot: '#F59E0B' },
+  P3: { label: 'Pseudonymous',            short: 'P3', bg: '#DBEAFE', text: '#1E40AF', ring: '#93C5FD', dot: '#3B82F6' },
+  P0: { label: 'Non-Personal',            short: 'P0', bg: '#DCFCE7', text: '#166534', ring: '#86EFAC', dot: '#22C55E' },
+};
+
+const SYSTEM_CATEGORIES = {
+  'shadow': { label: 'Shadow IT', color: '#F59E0B' },
+  'hrms': { label: 'HR/Finance', color: '#8B5CF6' },
+  'field-tool': { label: 'Field Tool', color: '#3B82F6' },
+  'crm': { label: 'CRM/Comms', color: '#06B6D4' },
+  'other': { label: 'Other', color: '#6B7280' },
+};
+
+const INTERVIEW_FLOW = [
+  { phase:1, name:'Context Setting',      id:'role',            text:"Hi! I'm Edzola's DPDP discovery assistant. This conversation maps your organisation's data systems for compliance — it takes about 15 minutes and everything you share is confidential.\n\nTo start: what is your role, and which team or programme do you support?" },
+  { phase:1, name:'Context Setting',      id:'team_size',       text:"Thanks! And roughly how many people does your team work with in a year — beneficiaries, staff, and volunteers combined?" },
+  { phase:2, name:'Systems Discovery',    id:'tools',           text:"Now let's talk about the tools your team uses. What software, apps, or platforms does your team use day-to-day? List as many as you can — even simple things like spreadsheets or shared drives." },
+  { phase:2, name:'Systems Discovery',    id:'shadow_it',       text:"What about informal tools? Do you use WhatsApp groups, personal Google Drive files, paper forms, registers, or notebooks to track information about people?" },
+  { phase:2, name:'Systems Discovery',    id:'external',        text:"Does any information from your team go to partner organisations, government portals, funders, or other external parties?" },
+  { phase:3, name:'Data Type Extraction', id:'personal_types',  text:"For the systems you've described — what kinds of personal information do you collect about people? Think about names, contact details, addresses, and any identifying information." },
+  { phase:3, name:'Data Type Extraction', id:'sensitive_types', text:"Do you collect more sensitive information — like health or medical data, financial details (bank accounts, salary), caste or religion, biometric data, or family background?" },
+  { phase:3, name:'Data Type Extraction', id:'children',        text:"Do you work with children under 18? If yes, what information do you collect about them?" },
+  { phase:4, name:'Purpose & Retention',  id:'purpose',         text:"Why do you collect this personal information? What do you specifically use it for in your programme or work?" },
+  { phase:4, name:'Purpose & Retention',  id:'retention',       text:"How long do you keep this data? Is there a deletion or archiving policy, or does data accumulate indefinitely?" },
+  { phase:4, name:'Purpose & Retention',  id:'access',          text:"Who can access this data — within your team or outside? Is access restricted to specific staff, or more broadly available?" },
+  { phase:5, name:'Risk Indicators',      id:'incidents',       text:"Has there ever been a situation where personal data was accidentally shared, lost, or seen by someone who shouldn't have had access?" },
+  { phase:5, name:'Risk Indicators',      id:'consent',         text:"Last question: do the people whose data you collect generally know what it's used for? Do they give formal consent, or is data collection more informal?" },
+];
+
+const ACKNOWLEDGMENTS = {
+  role:            a => `Thanks for that context! Good to understand your team's work.`,
+  team_size:       a => /\d+/.test(a) ? `That's helpful to know the scale.` : `Got it — good context.`,
+  tools:           a => ['google','excel','sheets','tally','zoho','crm','salesforce','commcare','kobo'].some(k=>a.toLowerCase().includes(k)) ? `Good — I can see several tools in use. Let me note those.` : `Thanks for listing those out.`,
+  shadow_it:       a => ['whatsapp','paper','register','google drive','yes'].some(k=>a.toLowerCase().includes(k)) ? `Important — informal tools often hold significant personal data and are frequently missed in formal audits.` : `Okay, noted.`,
+  external:        a => ['yes','partner','government','funder','donor','ngo','organisation'].some(k=>a.toLowerCase().includes(k)) ? `External sharing is a key DPDP compliance consideration — I've noted this.` : `Alright.`,
+  personal_types:  a => `Got it. I'm noting those data types.`,
+  sensitive_types: a => ['yes','health','medical','caste','financial','bank','biometric','salary','religion'].some(k=>a.toLowerCase().includes(k)) ? `⚠️ Some of what you've described may be classified as Sensitive Personal Data under the DPDP Act Schedule — I'll flag those records.` : `Understood.`,
+  children:        a => ['yes','child','children','student','minor','school','under 18','below 18'].some(k=>a.toLowerCase().includes(k)) ? `⚠️ Data involving minors triggers Section 9 obligations under the DPDP Act — I'll mark those records for special attention.` : `Noted.`,
+  purpose:         a => `I'm capturing that as the processing purpose for these records.`,
+  retention:       a => ['never','indefinitely',"don't delete",'not sure','unsure','no policy','no deletion'].some(k=>a.toLowerCase().includes(k)) ? `⚠️ No clear retention policy is a compliance risk under Section 8(7) — I'll flag this.` : `Noted on retention.`,
+  access:          a => ['everyone','all staff','anyone','open','no restriction'].some(k=>a.toLowerCase().includes(k)) ? `⚠️ Unrestricted access is a security risk — I'll flag this in the risk score.` : `Understood on access controls.`,
+  incidents:       a => ['yes','once','happened','occurred','shared by mistake','lost'].some(k=>a.toLowerCase().includes(k)) ? `Thanks for being candid — that's important for the risk assessment.` : `Good to know.`,
+  consent:         a => `Thank you — that's the last question! Let me process everything you've shared...`,
+};
+
+/* ═══════════════════════════════════════════════════
+   EXTRACTION & CLASSIFICATION ENGINE
+═══════════════════════════════════════════════════ */
+const KNOWN_TOOLS = [
+  'Google Sheets','Google Drive','Google Forms','Google Workspace','Google Docs',
+  'Excel','Microsoft Excel','MS Excel','OneDrive','SharePoint',
+  'WhatsApp','WhatsApp Business',
+  'Tally','QuickBooks','Busy','Zoho Books',
+  'Salesforce','Zoho CRM','HubSpot','Freshsales',
+  'SAP','Oracle','Odoo','ERPNext',
+  'Airtable','Notion','Trello','Asana','Monday.com',
+  'CommCare','KoboToolbox','ODK','SurveyCTO',
+  'Gmail','Outlook','Microsoft Teams','Slack',
+  'Paper forms','Physical register','Paper register','Paper files','Physical files',
+];
+
+function extractSystemNames(text) {
+  const found = new Set();
+  const ltext = text.toLowerCase();
+  KNOWN_TOOLS.forEach(tool => { if (ltext.includes(tool.toLowerCase())) found.add(tool); });
+  const patterns = [
+    /(?:use|using|through|via|on)\s+([A-Z][a-zA-Z\s\-]+?)(?:\s+for|\s+to|\s+and|[,.\n]|$)/g,
+    /([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)\s+(?:system|platform|tool|app|software|portal|database|tracker)/g,
+  ];
+  patterns.forEach(p => {
+    let m;
+    while ((m = p.exec(text)) !== null) {
+      const n = m[1].trim();
+      if (n.length > 2 && n.length < 40 && !n.match(/^(We|Our|The|They|Yes|No|Some|All)$/)) found.add(n);
+    }
+  });
+  if (found.size === 0) found.add('General Data System');
+  return [...found];
+}
+
+function categorizeSystem(name) {
+  const n = name.toLowerCase();
+  if (['whatsapp','personal','paper','register','drive','sheets','excel','informal'].some(k=>n.includes(k))) return 'shadow';
+  if (['tally','finance','hr','hrms','payroll','quickbooks'].some(k=>n.includes(k))) return 'hrms';
+  if (['salesforce','crm','zoho','hubspot','donor','gmail','outlook','comms'].some(k=>n.includes(k))) return 'crm';
+  if (['commcare','kobo','odk','survey','field','tracker','beneficiary','mis'].some(k=>n.includes(k))) return 'field-tool';
+  return 'other';
+}
+
+const DATA_TYPE_RULES = [
+  { id:'name',         kw:['name','full name','beneficiary name','staff name','donor name','called'],                                  label:'Names',                          cls:'P2' },
+  { id:'phone',        kw:['phone','mobile','contact number','telephone','cell'],                                                     label:'Phone numbers',                  cls:'P2' },
+  { id:'email',        kw:['email','e-mail','email address'],                                                                         label:'Email addresses',                cls:'P2' },
+  { id:'address',      kw:['address','home address','residential','street','house'],                                                  label:'Physical addresses',             cls:'P2' },
+  { id:'location',     kw:['location','gps','coordinates','village','district','pincode','pin code','landmark'],                      label:'Location/Geographic data',       cls:'P2' },
+  { id:'dob',          kw:['date of birth','dob','birth date','age','born'],                                                          label:'Date of birth / Age',            cls:'P2' },
+  { id:'gender',       kw:['gender','sex'],                                                                                           label:'Gender',                         cls:'P2' },
+  { id:'photo',        kw:['photo','photograph','image','picture','selfie','video','footage'],                                        label:'Photographs / Videos',           cls:'P2' },
+  { id:'family',       kw:['family','household','parent','sibling','spouse','relative','guardian'],                                   label:'Family composition',             cls:'P2' },
+  { id:'education',    kw:['education','qualification','degree','school','literacy','study'],                                         label:'Educational records',            cls:'P2' },
+  { id:'employment',   kw:['employment','job','designation','occupation','work history'],                                             label:'Employment details',             cls:'P2' },
+  { id:'income',       kw:['income','economic status','poverty','bpl','ration card','earning'],                                      label:'Income / Poverty data',          cls:'P2' },
+  { id:'donor',        kw:['donor','donation','contribution'],                                                                        label:'Donor information',              cls:'P2' },
+  { id:'health',       kw:['health','medical','diagnosis','disease','illness','prescription','medicine','hospital','clinic','treatment','nutrition','malnutrition','bmi','vaccination','weight','height','condition','disability'],label:'Health / Medical records',       cls:'P1' },
+  { id:'financial',    kw:['bank','account number','ifsc','financial','salary','stipend','payment','fee','pan','income tax','remittance'],label:'Financial / Banking data',       cls:'P1' },
+  { id:'caste',        kw:['caste','community','tribe','sc','st','obc','religion','faith','hindu','muslim','christian','jain','sikh','political'],label:'Caste / Religion / Political',  cls:'P1' },
+  { id:'biometric',    kw:['biometric','fingerprint','iris','retina','face recognition','facial','thumbprint'],                       label:'Biometric data',                 cls:'P1' },
+  { id:'aadhaar',      kw:['aadhaar','aadhar','uid','unique id'],                                                                     label:'Aadhaar number',                 cls:'P1' },
+  { id:'children',     kw:['child','children','minor','below 18','under 18','student','school age','juvenile'],                       label:"Children's data",                cls:'P1' },
+  { id:'mental',       kw:['mental health','psychological','counselling','therapy','psychiatric'],                                    label:'Mental health data',             cls:'P1' },
+  { id:'sexual',       kw:['sexual orientation','lgbtq','transgender','gender identity'],                                             label:'Sexual orientation data',        cls:'P1' },
+  { id:'ids',          kw:['beneficiary id','case id','enrollment id','registration number','patient id','staff id','reference number'],label:'Internal identifiers',           cls:'P3' },
+  { id:'aggregate',    kw:['aggregate','anonymised','anonymized','statistics','summary data'],                                        label:'Aggregated / Anonymised data',   cls:'P0' },
+];
+
+function extractDataTypes(text) {
+  const ltext = text.toLowerCase();
+  const found = [];
+  DATA_TYPE_RULES.forEach(r => {
+    if (r.kw.some(k => ltext.includes(k))) found.push({ label: r.label, cls: r.cls });
+  });
+  return found.length > 0 ? found : [{ label: 'Personal information (unspecified)', cls: 'P2' }];
+}
+
+function extractPurpose(text) {
+  if (!text || text.toLowerCase().includes('not sure') || text.toLowerCase().includes('unsure')) return 'Not clearly defined';
+  const patterns = [/(?:to|for)\s+(.{10,80}?)(?:\.|,|$)/i, /purpose is\s+(.{10,80}?)(?:\.|,|$)/i];
+  for (const p of patterns) { const m = p.exec(text); if (m) return m[1].trim(); }
+  return text.substring(0, 120).trim();
+}
+
+function extractRetention(text) {
+  const l = text.toLowerCase();
+  if (['never','indefinitely',"don't delete",'always keep','no deletion','no policy','not sure'].some(k=>l.includes(k))) return { policy:'No clear retention policy', risk:'high' };
+  if (['project end','programme end','after completion','when done','case closure'].some(k=>l.includes(k))) return { policy:'Until project/programme end', risk:'medium' };
+  const d = /(\d+)\s*(year|yr|month|day)/i.exec(text);
+  if (d) return { policy:`${d[0]} (stated policy)`, risk:'low' };
+  const w = /(one|two|three|five|seven|ten)\s*(year|yr|month)/i.exec(text);
+  if (w) return { policy:`${w[0]} (stated policy)`, risk:'low' };
+  return { policy:'Not clearly defined', risk:'high' };
+}
+
+function extractAccess(text) {
+  const l = text.toLowerCase();
+  if (['everyone','all staff','anyone','open access','no restriction'].some(k=>l.includes(k))) return 'none';
+  if (['only','restricted','password','admin only','specific team','certain staff','authorized'].some(k=>l.includes(k))) return 'robust';
+  return 'partial';
+}
+
+function detectTransfer(text) {
+  const l = text.toLowerCase();
+  if (['abroad','international','cross-border','foreign','overseas'].some(k=>l.includes(k))) return 'cross-border';
+  if (['partner','government','funder','donor','ngo','external','outside organization','third party','yes'].some(k=>l.includes(k))) return 'third-party';
+  return 'internal';
+}
+
+function detectMinors(text) {
+  return ['child','children','minor','under 18','below 18','student','school'].some(k=>text.toLowerCase().includes(k));
+}
+
+function calcRiskScore(rec) {
+  let s = 0;
+  s += { P1:35, P2:20, P3:10, P0:0 }[rec.sensitivityClass] || 0;
+  s += { large:20, medium:12, small:5 }[rec.volume || 'medium'] || 12;
+  s += { 'cross-border':20, 'third-party':12, 'internal':0 }[rec.transferType || 'internal'] || 0;
+  s += { high:15, medium:10, low:0 }[rec.retentionRisk || 'high'] || 15;
+  s += { none:10, partial:5, robust:0 }[rec.accessControls || 'partial'] || 5;
+  return Math.min(s, 100);
+}
+
+function processInterview(answers) {
+  const systemNames = extractSystemNames((answers.tools||'') + ' ' + (answers.shadow_it||''));
+  const allDataText = (answers.personal_types||'') + ' ' + (answers.sensitive_types||'') + ' ' + (answers.children||'');
+  const dataTypes = extractDataTypes(allDataText);
+  const retentionInfo = extractRetention(answers.retention || '');
+  const access = extractAccess(answers.access || '');
+  const transfer = detectTransfer(answers.external || '');
+  const hasMinors = detectMinors((answers.children||'') + ' ' + (answers.personal_types||''));
+  const purpose = extractPurpose(answers.purpose || '');
+
+  const systems = systemNames.map((name, i) => ({
+    id: `sys_${Date.now()}_${i}`,
+    name,
+    category: categorizeSystem(name),
+    discoveredVia: 'interview',
+    createdAt: new Date().toISOString(),
+  }));
+
+  const records = dataTypes.map((dt, i) => {
+    const sysIdx = Math.floor((i / dataTypes.length) * systems.length);
+    const rec = {
+      id: `rec_${Date.now()}_${i}`,
+      systemId: systems[sysIdx].id,
+      systemName: systems[sysIdx].name,
+      dataType: dt.label,
+      sensitivityClass: dt.cls,
+      purpose,
+      retentionPolicy: retentionInfo.policy,
+      retentionRisk: retentionInfo.risk,
+      transferType: transfer,
+      accessControls: access,
+      involvesMinors: hasMinors && (dt.cls === 'P1' || dt.label.toLowerCase().includes('child')),
+      sourceRole: answers.role || 'Stakeholder',
+      needsReview: false,
+      createdAt: new Date().toISOString(),
+    };
+    rec.riskScore = calcRiskScore(rec);
+    return rec;
+  });
+
+  return { systems, records };
+}
+
+/* ═══════════════════════════════════════════════════
+   LOCAL STORAGE
+═══════════════════════════════════════════════════ */
+const STORAGE_KEY = 'edzola_dpdp_v1';
+
+function getSeedData() {
+  const now = Date.now();
+  const systems = [
+    { id:'sys_s1', name:'Google Sheets — Beneficiary Register', category:'field-tool', discoveredVia:'interview', createdAt:'2026-02-28T09:00:00Z' },
+    { id:'sys_s2', name:'WhatsApp Group — Field Workers',       category:'shadow',     discoveredVia:'interview', createdAt:'2026-02-28T09:00:00Z' },
+    { id:'sys_s3', name:'Tally — Finance & Payroll',            category:'hrms',       discoveredVia:'interview', createdAt:'2026-02-28T11:00:00Z' },
+    { id:'sys_s4', name:'Paper Forms — Health Survey',          category:'shadow',     discoveredVia:'interview', createdAt:'2026-03-01T14:00:00Z' },
+    { id:'sys_s5', name:'Gmail — Donor Correspondence',         category:'crm',        discoveredVia:'interview', createdAt:'2026-03-01T14:00:00Z' },
+  ];
+  const records = [
+    { id:'rec_s1', systemId:'sys_s1', systemName:'Google Sheets — Beneficiary Register', dataType:'Health / Medical records',      sensitivityClass:'P1', purpose:'Track nutrition outcomes for programme beneficiaries', retentionPolicy:'No clear retention policy', retentionRisk:'high', transferType:'third-party',  accessControls:'partial', involvesMinors:true,  riskScore:87, sourceRole:'Programme Manager', createdAt:'2026-02-28T09:44:00Z' },
+    { id:'rec_s2', systemId:'sys_s1', systemName:'Google Sheets — Beneficiary Register', dataType:'Names',                         sensitivityClass:'P2', purpose:'Beneficiary enrollment and follow-up',                 retentionPolicy:'Until programme end',          retentionRisk:'medium',transferType:'internal',     accessControls:'partial', involvesMinors:false, riskScore:47, sourceRole:'Programme Manager', createdAt:'2026-02-28T09:44:00Z' },
+    { id:'rec_s3', systemId:'sys_s1', systemName:'Google Sheets — Beneficiary Register', dataType:'Location/Geographic data',      sensitivityClass:'P2', purpose:'Geographic programme targeting and reporting',          retentionPolicy:'Ongoing',                      retentionRisk:'medium',transferType:'third-party',  accessControls:'partial', involvesMinors:false, riskScore:52, sourceRole:'Programme Manager', createdAt:'2026-02-28T09:44:00Z' },
+    { id:'rec_s4', systemId:'sys_s2', systemName:"WhatsApp Group — Field Workers",       dataType:"Children's data",               sensitivityClass:'P1', purpose:'Case updates shared between field workers',             retentionPolicy:'No clear retention policy',    retentionRisk:'high',  transferType:'internal',     accessControls:'none',    involvesMinors:true,  riskScore:75, sourceRole:'Field Coordinator', createdAt:'2026-03-01T14:13:00Z' },
+    { id:'rec_s5', systemId:'sys_s2', systemName:"WhatsApp Group — Field Workers",       dataType:'Photographs / Videos',          sensitivityClass:'P2', purpose:'Field documentation for internal reporting',            retentionPolicy:'No clear retention policy',    retentionRisk:'high',  transferType:'internal',     accessControls:'none',    involvesMinors:true,  riskScore:55, sourceRole:'Field Coordinator', createdAt:'2026-03-01T14:13:00Z' },
+    { id:'rec_s6', systemId:'sys_s3', systemName:'Tally — Finance & Payroll',            dataType:'Financial / Banking data',      sensitivityClass:'P1', purpose:'Staff salary and volunteer stipend payments',           retentionPolicy:'7 years (stated policy)',       retentionRisk:'low',   transferType:'internal',     accessControls:'robust',  involvesMinors:false, riskScore:45, sourceRole:'Finance Lead',      createdAt:'2026-02-28T11:12:00Z' },
+    { id:'rec_s7', systemId:'sys_s4', systemName:'Paper Forms — Health Survey',          dataType:'Caste / Religion / Political',  sensitivityClass:'P1', purpose:'Programme eligibility screening',                       retentionPolicy:'Not clearly defined',          retentionRisk:'high',  transferType:'third-party',  accessControls:'partial', involvesMinors:false, riskScore:77, sourceRole:'Field Coordinator', createdAt:'2026-03-01T14:13:00Z' },
+    { id:'rec_s8', systemId:'sys_s5', systemName:'Gmail — Donor Correspondence',         dataType:'Financial / Banking data',      sensitivityClass:'P1', purpose:'Tax receipts for donations (PAN/bank details)',         retentionPolicy:'7 years (stated policy)',       retentionRisk:'low',   transferType:'internal',     accessControls:'robust',  involvesMinors:false, riskScore:40, sourceRole:'Finance Lead',      createdAt:'2026-02-28T11:12:00Z' },
+  ];
+  const sessions = [
+    { id:'ses_s1', stakeholderRole:'Programme Manager', department:'Health Programme',  sessionType:'text', status:'complete', recordsExtracted:3, systemsDiscovered:2, createdAt:'2026-02-28T09:30:00Z', completedAt:'2026-02-28T09:44:00Z' },
+    { id:'ses_s2', stakeholderRole:'Finance Lead',       department:'Finance & Admin',   sessionType:'text', status:'complete', recordsExtracted:2, systemsDiscovered:1, createdAt:'2026-02-28T11:00:00Z', completedAt:'2026-02-28T11:12:00Z' },
+    { id:'ses_s3', stakeholderRole:'Field Coordinator',  department:'Operations',        sessionType:'text', status:'complete', recordsExtracted:3, systemsDiscovered:2, createdAt:'2026-03-01T14:00:00Z', completedAt:'2026-03-01T14:13:00Z' },
+  ];
+  return { systems, records, sessions };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch(e) {}
+  return getSeedData();
+}
+function saveState(s) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch(e) {} }
+
+/* ═══════════════════════════════════════════════════
+   SHARED UI COMPONENTS
+═══════════════════════════════════════════════════ */
+function SensBadge({ cls, small }) {
+  const c = SENS[cls] || SENS.P0;
+  const px = small ? 'px-1.5 py-0.5 text-xs' : 'px-2 py-1 text-xs';
+  return (
+    <span className={`inline-flex items-center gap-1 font-semibold rounded-full ${px}`} style={{ background: c.bg, color: c.text }}>
+      <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ background: c.dot }}></span>
+      {c.short}{!small && ` — ${c.label}`}
+    </span>
+  );
+}
+
+function RiskScore({ score, size = 'md' }) {
+  const color = score >= 70 ? '#EF4444' : score >= 40 ? '#F59E0B' : '#22C55E';
+  const label = score >= 70 ? 'High' : score >= 40 ? 'Medium' : 'Low';
+  if (size === 'sm') return (
+    <div className="flex items-center gap-1.5">
+      <div className="w-16 bg-gray-200 rounded-full h-1.5">
+        <div className="h-1.5 rounded-full" style={{ width:`${score}%`, background:color }}></div>
+      </div>
+      <span className="text-xs font-bold" style={{ color }}>{score}</span>
+    </div>
+  );
+  return (
+    <div className="flex items-center gap-2">
+      <div className="w-24 bg-gray-200 rounded-full h-2">
+        <div className="h-2 rounded-full" style={{ width:`${score}%`, background:color }}></div>
+      </div>
+      <span className="text-sm font-bold" style={{ color }}>{score}</span>
+      <span className="text-xs text-gray-400">{label}</span>
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value, sub, color = '#3B82F6' }) {
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-5 flex items-start gap-4">
+      <div className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0" style={{ background: color + '15' }}>
+        {icon}
+      </div>
+      <div>
+        <div className="text-2xl font-bold text-gray-900">{value}</div>
+        <div className="text-sm font-medium text-gray-600">{label}</div>
+        {sub && <div className="text-xs text-gray-400 mt-0.5">{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ icon, title, desc, action }) {
+  return (
+    <div className="text-center py-16">
+      <div className="text-5xl mb-4">{icon}</div>
+      <h3 className="text-lg font-semibold text-gray-700 mb-2">{title}</h3>
+      <p className="text-sm text-gray-500 mb-6 max-w-xs mx-auto">{desc}</p>
+      {action}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   SIDEBAR
+═══════════════════════════════════════════════════ */
+function Sidebar({ view, setView, counts }) {
+  const nav = [
+    { id:'dashboard',  icon:'🏠', label:'Dashboard' },
+    { id:'interview',  icon:'🎙️', label:'New Interview', badge: null },
+    { id:'inventory',  icon:'📋', label:'Data Inventory', badge: counts.records },
+    { id:'sessions',   icon:'📅', label:'Sessions',       badge: counts.sessions },
+  ];
+  return (
+    <div className="w-56 shrink-0 bg-gray-900 text-white flex flex-col h-screen">
+      <div className="px-5 py-5 border-b border-gray-700">
+        <div className="flex items-center gap-2 mb-1">
+          <div className="w-7 h-7 bg-blue-500 rounded-lg flex items-center justify-center text-sm font-bold">E</div>
+          <span className="font-bold text-sm">Edzola</span>
+        </div>
+        <div className="text-xs text-gray-400">DPDP Discovery Engine</div>
+      </div>
+      <nav className="flex-1 px-3 py-4 space-y-1">
+        {nav.map(n => (
+          <button key={n.id} onClick={() => setView(n.id)}
+            className={`sidebar-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left ${view === n.id ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-800'}`}>
+            <span>{n.icon}</span>
+            <span className="flex-1">{n.label}</span>
+            {n.badge > 0 && <span className="bg-gray-600 text-gray-200 text-xs px-1.5 py-0.5 rounded-full">{n.badge}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="px-4 py-4 border-t border-gray-700">
+        <div className="text-xs text-gray-500">PRD v0.2 · March 2026</div>
+        <div className="text-xs text-gray-500">DPDP Act 2023</div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   DASHBOARD
+═══════════════════════════════════════════════════ */
+function Dashboard({ state, setView }) {
+  const { systems, records, sessions } = state;
+  const highRisk = records.filter(r => r.riskScore >= 70);
+  const medRisk  = records.filter(r => r.riskScore >= 40 && r.riskScore < 70);
+  const lowRisk  = records.filter(r => r.riskScore < 40);
+  const p1Count  = records.filter(r => r.sensitivityClass === 'P1').length;
+  const minorRecs = records.filter(r => r.involvesMinors);
+
+  const sensDist = ['P1','P2','P3','P0'].map(cls => ({
+    cls, count: records.filter(r => r.sensitivityClass === cls).length,
+  })).filter(x => x.count > 0);
+
+  const topRisk = [...records].sort((a,b) => b.riskScore - a.riskScore).slice(0, 5);
+
+  return (
+    <div className="p-8 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Discovery Dashboard</h1>
+          <p className="text-sm text-gray-500 mt-1">DPDP Act 2023 — Phase 1: Data Identification</p>
+        </div>
+        <button onClick={() => setView('interview')}
+          className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors">
+          🎙️ Start Interview
+        </button>
+      </div>
+
+      {/* Stat cards */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
+        <StatCard icon="🏗️" label="Systems Discovered" value={systems.length} sub="across all interviews" color="#3B82F6" />
+        <StatCard icon="📋" label="Data Records" value={records.length} sub={`${p1Count} sensitive (P1)`} color="#8B5CF6" />
+        <StatCard icon="⚠️" label="High Risk Records" value={highRisk.length} sub="score ≥ 70" color="#EF4444" />
+        <StatCard icon="🎙️" label="Sessions Completed" value={sessions.length} sub={`${sessions.reduce((s,x)=>s+x.recordsExtracted,0)} records extracted`} color="#10B981" />
+      </div>
+
+      {records.length === 0 ? (
+        <EmptyState icon="📊" title="No data yet" desc="Run your first stakeholder interview to start building the data inventory."
+          action={<button onClick={() => setView('interview')} className="bg-blue-600 text-white px-6 py-2.5 rounded-lg text-sm font-semibold">Start First Interview</button>} />
+      ) : (
+        <div className="grid grid-cols-2 gap-6 mb-6">
+          {/* Risk distribution */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <h3 className="font-semibold text-gray-900 mb-4">Risk Distribution</h3>
+            <div className="space-y-3">
+              {[{label:'High Risk (≥70)',items:highRisk,color:'#EF4444'},{label:'Medium Risk (40–69)',items:medRisk,color:'#F59E0B'},{label:'Low Risk (<40)',items:lowRisk,color:'#22C55E'}].map(b => (
+                <div key={b.label}>
+                  <div className="flex justify-between text-xs text-gray-600 mb-1">
+                    <span>{b.label}</span><span className="font-semibold">{b.items.length} records</span>
+                  </div>
+                  <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full rounded-full transition-all" style={{ width: records.length ? `${(b.items.length/records.length)*100}%` : '0%', background: b.color }}></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {minorRecs.length > 0 && (
+              <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700">
+                ⚠️ <strong>{minorRecs.length} record(s)</strong> involve minors — Section 9 obligations apply
+              </div>
+            )}
+          </div>
+
+          {/* Sensitivity breakdown */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <h3 className="font-semibold text-gray-900 mb-4">Sensitivity Breakdown</h3>
+            <div className="space-y-3">
+              {sensDist.map(s => (
+                <div key={s.cls} className="flex items-center gap-3">
+                  <SensBadge cls={s.cls} small />
+                  <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full rounded-full" style={{ width:`${(s.count/records.length)*100}%`, background: SENS[s.cls].dot }}></div>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-700 w-6 text-right">{s.count}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 pt-3 border-t border-gray-100 grid grid-cols-2 gap-2">
+              {systems.map(sys => {
+                const cat = SYSTEM_CATEGORIES[sys.category] || SYSTEM_CATEGORIES.other;
+                return (
+                  <div key={sys.id} className="text-xs flex items-center gap-1.5 text-gray-600 truncate">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: cat.color }}></span>
+                    <span className="truncate">{sys.name}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {topRisk.length > 0 && (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden mb-6">
+          <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center">
+            <h3 className="font-semibold text-gray-900">Top Risk Records</h3>
+            <button onClick={() => setView('inventory')} className="text-xs text-blue-600 hover:underline">View all →</button>
+          </div>
+          <div className="divide-y divide-gray-100">
+            {topRisk.map(r => (
+              <div key={r.id} className="px-5 py-3 flex items-center gap-3 hover:bg-gray-50">
+                <SensBadge cls={r.sensitivityClass} small />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-gray-800 truncate">{r.dataType}</div>
+                  <div className="text-xs text-gray-400 truncate">{r.systemName}</div>
+                </div>
+                {r.involvesMinors && <span className="text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-medium shrink-0">S.9 Flag</span>}
+                <RiskScore score={r.riskScore} size="sm" />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {sessions.length > 0 && (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center">
+            <h3 className="font-semibold text-gray-900">Recent Sessions</h3>
+            <button onClick={() => setView('sessions')} className="text-xs text-blue-600 hover:underline">View all →</button>
+          </div>
+          <div className="divide-y divide-gray-100">
+            {sessions.slice(-3).reverse().map(s => (
+              <div key={s.id} className="px-5 py-3 flex items-center gap-3">
+                <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-sm">🎙️</div>
+                <div className="flex-1">
+                  <div className="text-sm font-medium text-gray-800">{s.stakeholderRole}</div>
+                  <div className="text-xs text-gray-400">{s.department} · {new Date(s.completedAt || s.createdAt).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}</div>
+                </div>
+                <div className="text-xs text-gray-500"><span className="font-semibold text-gray-700">{s.recordsExtracted}</span> records</div>
+                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">Complete</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   INTERVIEW PAGE
+═══════════════════════════════════════════════════ */
+function InterviewPage({ onComplete }) {
+  const [stage, setStage] = useState('welcome'); // welcome | chat | review | done
+  const [messages, setMessages] = useState([]);
+  const [qIdx, setQIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [input, setInput] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
+  const [extracted, setExtracted] = useState({ systems:[], records:[] });
+  const [reviewRecords, setReviewRecords] = useState([]);
+  const chatEndRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior:'smooth' }); }, [messages, isTyping]);
+  useEffect(() => { if (stage === 'chat') inputRef.current?.focus(); }, [stage, qIdx]);
+
+  function startInterview() {
+    setStage('chat');
+    setMessages([]);
+    setQIdx(0);
+    setAnswers({});
+    setTimeout(() => addBotMsg(INTERVIEW_FLOW[0].text), 400);
+  }
+
+  function addBotMsg(text) {
+    setMessages(prev => [...prev, { role:'bot', text, id: Date.now() + Math.random() }]);
+  }
+  function addUserMsg(text) {
+    setMessages(prev => [...prev, { role:'user', text, id: Date.now() + Math.random() }]);
+  }
+
+  function handleSend(e) {
+    e?.preventDefault();
+    const val = input.trim();
+    if (!val || isTyping) return;
+    setInput('');
+    addUserMsg(val);
+
+    const currentQ = INTERVIEW_FLOW[qIdx];
+    const newAnswers = { ...answers, [currentQ.id]: val };
+    setAnswers(newAnswers);
+
+    setIsTyping(true);
+    const nextIdx = qIdx + 1;
+
+    setTimeout(() => {
+      setIsTyping(false);
+      const ack = ACKNOWLEDGMENTS[currentQ.id]?.(val);
+
+      if (nextIdx < INTERVIEW_FLOW.length) {
+        // More questions
+        if (ack) addBotMsg(ack);
+        // Small extra delay before next question
+        setTimeout(() => {
+          addBotMsg(INTERVIEW_FLOW[nextIdx].text);
+          setQIdx(nextIdx);
+        }, ack ? 600 : 0);
+      } else {
+        // Interview complete
+        if (ack) addBotMsg(ack);
+        setTimeout(() => {
+          addBotMsg('Let me process everything you\'ve shared and identify your data records...');
+          setTimeout(() => {
+            const result = processInterview(newAnswers);
+            setExtracted(result);
+            setReviewRecords(result.records.map((r,i) => ({ ...r, _keep: true })));
+            const sCount = result.systems.length;
+            const rCount = result.records.length;
+            const p1Count = result.records.filter(x=>x.sensitivityClass==='P1').length;
+            addBotMsg(`✅ Done! I've identified **${rCount} data records** across **${sCount} system${sCount!==1?'s':''}**.${p1Count > 0 ? ` ⚠️ ${p1Count} record${p1Count!==1?'s are':' is'} classified as Sensitive Personal Data (P1).` : ''} Please review below before saving to your inventory.`);
+            setStage('review');
+          }, 1200);
+        }, ack ? 500 : 200);
+      }
+    }, 700 + Math.random() * 400);
+  }
+
+  function saveToInventory() {
+    const keptRecords = reviewRecords.filter(r => r._keep).map(({ _keep, ...r }) => r);
+    const keptSystemIds = new Set(keptRecords.map(r => r.systemId));
+    const keptSystems = extracted.systems.filter(s => keptSystemIds.has(s.id));
+    const sessionId = `ses_${Date.now()}`;
+    const session = {
+      id: sessionId,
+      stakeholderRole: answers.role ? answers.role.split(',')[0].split('—')[0].trim() : 'Stakeholder',
+      department: answers.role || 'Unknown Department',
+      sessionType: 'text',
+      status: 'complete',
+      recordsExtracted: keptRecords.length,
+      systemsDiscovered: keptSystems.length,
+      createdAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+    };
+    onComplete({ systems: keptSystems, records: keptRecords, session });
+    setStage('done');
+  }
+
+  const currentQ = INTERVIEW_FLOW[qIdx];
+  const currentPhase = currentQ?.phase || 5;
+  const progress = ((qIdx) / INTERVIEW_FLOW.length) * 100;
+
+  // ── WELCOME ──
+  if (stage === 'welcome') return (
+    <div className="p-8 max-w-2xl mx-auto">
+      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+        <div className="bg-gradient-to-r from-blue-700 to-blue-500 p-8 text-white">
+          <div className="text-4xl mb-4">🎙️</div>
+          <h1 className="text-2xl font-bold mb-2">Stakeholder Interview</h1>
+          <p className="text-blue-100">AI-guided data discovery for DPDP compliance. ~15 minutes.</p>
+        </div>
+        <div className="p-8">
+          <div className="space-y-4 mb-8">
+            {[
+              { icon:'🗣️', title:'5-Phase Conversation', desc:'Context → Systems → Data Types → Purpose → Risk Indicators' },
+              { icon:'🏷️', title:'Auto-Classification', desc:'Responses are automatically classified P0–P1 per DPDP Act Schedule' },
+              { icon:'⚡', title:'Risk Scoring', desc:'Each data record gets a 0–100 risk score across 5 weighted factors' },
+              { icon:'🛡️', title:'Confidential & Non-Punitive', desc:'Your answers are used only to build the compliance inventory' },
+            ].map(f => (
+              <div key={f.title} className="flex items-start gap-3">
+                <span className="text-2xl">{f.icon}</span>
+                <div><div className="font-semibold text-gray-800 text-sm">{f.title}</div><div className="text-xs text-gray-500">{f.desc}</div></div>
+              </div>
+            ))}
+          </div>
+          <button onClick={startInterview} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-semibold transition-colors">
+            Begin Interview →
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ── DONE ──
+  if (stage === 'done') return (
+    <div className="p-8 max-w-2xl mx-auto text-center">
+      <div className="bg-white rounded-2xl border border-gray-200 p-10">
+        <div className="text-5xl mb-4">✅</div>
+        <h2 className="text-xl font-bold text-gray-900 mb-2">Saved to Inventory</h2>
+        <p className="text-gray-500 mb-6">{reviewRecords.filter(r=>r._keep).length} records have been added to your data inventory.</p>
+        <button onClick={() => setStage('welcome')} className="bg-blue-600 text-white px-8 py-2.5 rounded-lg font-semibold mr-3">
+          New Interview
+        </button>
+      </div>
+    </div>
+  );
+
+  // ── REVIEW ──
+  if (stage === 'review') return (
+    <div className="p-8 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h2 className="text-xl font-bold text-gray-900">Review Extracted Records</h2>
+          <p className="text-sm text-gray-500">Auto-classified from your interview responses. Remove or adjust before saving.</p>
+        </div>
+        <button onClick={saveToInventory}
+          className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 rounded-lg font-semibold text-sm transition-colors">
+          💾 Save {reviewRecords.filter(r=>r._keep).length} Records →
+        </button>
+      </div>
+
+      {/* Summary flags */}
+      <div className="flex flex-wrap gap-2 mb-5">
+        {reviewRecords.filter(r=>r._keep && r.sensitivityClass==='P1').length > 0 && (
+          <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-1.5 rounded-lg text-xs font-medium">
+            ⚠️ {reviewRecords.filter(r=>r._keep && r.sensitivityClass==='P1').length} Sensitive Personal Data records (P1)
+          </div>
+        )}
+        {reviewRecords.filter(r=>r._keep && r.involvesMinors).length > 0 && (
+          <div className="bg-orange-50 border border-orange-200 text-orange-700 px-3 py-1.5 rounded-lg text-xs font-medium">
+            ⚠️ {reviewRecords.filter(r=>r._keep && r.involvesMinors).length} records involve minors — Section 9 applies
+          </div>
+        )}
+        {reviewRecords.filter(r=>r._keep && r.transferType === 'third-party').length > 0 && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-medium">
+            📤 {reviewRecords.filter(r=>r._keep && r.transferType==='third-party').length} records involve external data sharing
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        {reviewRecords.map((rec, i) => (
+          <div key={rec.id} className={`bg-white rounded-xl border-2 p-4 transition-all ${rec._keep ? 'border-gray-200' : 'border-gray-100 opacity-40'}`}>
+            <div className="flex items-start justify-between mb-3">
+              <SensBadge cls={rec.sensitivityClass} />
+              <div className="flex items-center gap-2">
+                {rec.involvesMinors && <span className="text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-medium">S.9</span>}
+                <button onClick={() => setReviewRecords(prev => prev.map((r,j) => j===i ? {...r,_keep:!r._keep} : r))}
+                  className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${rec._keep ? 'bg-gray-100 text-gray-500 hover:bg-red-100 hover:text-red-600' : 'bg-green-100 text-green-600 hover:bg-green-200'}`}>
+                  {rec._keep ? '✕ Remove' : '+ Keep'}
+                </button>
+              </div>
+            </div>
+            <div className="font-semibold text-gray-800 text-sm mb-1">{rec.dataType}</div>
+            <div className="text-xs text-gray-400 mb-2 truncate">📁 {rec.systemName}</div>
+            <div className="text-xs text-gray-500 mb-3 line-clamp-2">{rec.purpose}</div>
+            <div className="flex items-center justify-between">
+              <RiskScore score={rec.riskScore} size="sm" />
+              <div className="flex gap-1">
+                {rec.retentionRisk === 'high' && <span className="text-xs text-orange-600">⏰ Retention flag</span>}
+              </div>
+            </div>
+            <div className="mt-3 pt-2 border-t border-gray-100 flex gap-2 text-xs text-gray-400">
+              <span className={`px-1.5 py-0.5 rounded ${rec.transferType==='cross-border'?'bg-red-100 text-red-600':rec.transferType==='third-party'?'bg-orange-100 text-orange-600':'bg-gray-100'}`}>
+                {rec.transferType==='cross-border'?'🌐 Cross-border':rec.transferType==='third-party'?'📤 3rd party':'🔒 Internal'}
+              </span>
+              <span className={`px-1.5 py-0.5 rounded ${rec.accessControls==='none'?'bg-red-100 text-red-600':rec.accessControls==='partial'?'bg-yellow-100 text-yellow-700':'bg-green-100 text-green-600'}`}>
+                {rec.accessControls==='none'?'⚠ No access ctrl':rec.accessControls==='partial'?'⚡ Partial ctrl':'✅ Controlled'}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  // ── CHAT ──
+  const phases = [1,2,3,4,5];
+  return (
+    <div className="flex flex-col h-screen">
+      {/* Phase progress bar */}
+      <div className="bg-white border-b border-gray-200 px-6 py-3 shrink-0">
+        <div className="flex items-center gap-4 mb-2">
+          <span className="text-sm font-semibold text-gray-700">Phase {currentPhase}: {INTERVIEW_FLOW.find(q=>q.phase===currentPhase)?.name}</span>
+          <span className="text-xs text-gray-400">Question {qIdx+1} of {INTERVIEW_FLOW.length}</span>
+        </div>
+        <div className="flex gap-1.5">
+          {phases.map(p => {
+            const phaseQs = INTERVIEW_FLOW.filter(q=>q.phase===p);
+            const firstIdx = INTERVIEW_FLOW.indexOf(phaseQs[0]);
+            const lastIdx = INTERVIEW_FLOW.indexOf(phaseQs[phaseQs.length-1]);
+            const done = qIdx > lastIdx;
+            const active = p === currentPhase;
+            return (
+              <div key={p} className="flex-1">
+                <div className={`h-1.5 rounded-full ${done?'bg-blue-600':active?'bg-blue-400':'bg-gray-200'}`}></div>
+                <div className={`text-xs mt-1 ${active?'text-blue-600 font-medium':'text-gray-400'}`}>{phaseQs[0].name}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Chat messages */}
+      <div className="flex-1 overflow-y-auto p-6 space-y-4" ref={null} style={{ scrollBehavior:'smooth' }}>
+        {messages.map(msg => (
+          <div key={msg.id} className={`flex fade-in ${msg.role==='user'?'justify-end':''}`}>
+            {msg.role === 'bot' && (
+              <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 mr-3">E</div>
+            )}
+            <div className={`max-w-lg px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ${
+              msg.role === 'bot' ? 'bg-white border border-gray-200 text-gray-800 rounded-tl-sm' : 'bg-blue-600 text-white rounded-tr-sm'
+            }`}>
+              {msg.text}
+            </div>
+          </div>
+        ))}
+        {isTyping && (
+          <div className="flex items-center gap-3 fade-in">
+            <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0">E</div>
+            <div className="bg-white border border-gray-200 px-4 py-3 rounded-2xl rounded-tl-sm flex items-center gap-1">
+              <span className="typing-dot"></span><span className="typing-dot"></span><span className="typing-dot"></span>
+            </div>
+          </div>
+        )}
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Input */}
+      <div className="bg-white border-t border-gray-200 p-4 shrink-0">
+        <form onSubmit={handleSend} className="flex gap-3">
+          <input
+            ref={inputRef}
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            placeholder="Type your response..."
+            disabled={isTyping}
+            className="flex-1 border border-gray-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-blue-400 disabled:bg-gray-50 disabled:text-gray-400"
+          />
+          <button type="submit" disabled={isTyping || !input.trim()}
+            className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-200 text-white disabled:text-gray-400 px-5 py-3 rounded-xl text-sm font-semibold transition-colors">
+            Send →
+          </button>
+        </form>
+        <p className="text-xs text-gray-400 mt-2 text-center">Be as detailed as possible — the more context you share, the more accurate the classification</p>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   DATA INVENTORY
+═══════════════════════════════════════════════════ */
+function InventoryPage({ state }) {
+  const { records } = state;
+  const [filter, setFilter] = useState('all');
+  const [riskFilter, setRiskFilter] = useState('all');
+  const [expanded, setExpanded] = useState(null);
+  const [sort, setSort] = useState({ col:'riskScore', dir:'desc' });
+
+  let filtered = records;
+  if (filter !== 'all') filtered = filtered.filter(r => r.sensitivityClass === filter);
+  if (riskFilter === 'high')   filtered = filtered.filter(r => r.riskScore >= 70);
+  if (riskFilter === 'medium') filtered = filtered.filter(r => r.riskScore >= 40 && r.riskScore < 70);
+  if (riskFilter === 'low')    filtered = filtered.filter(r => r.riskScore < 40);
+
+  filtered = [...filtered].sort((a,b) => {
+    const av = a[sort.col], bv = b[sort.col];
+    return sort.dir === 'desc' ? (av < bv ? 1 : -1) : (av > bv ? 1 : -1);
+  });
+
+  function toggleSort(col) {
+    setSort(prev => prev.col === col ? { col, dir: prev.dir==='desc'?'asc':'desc' } : { col, dir:'desc' });
+  }
+
+  const SortIcon = ({ col }) => sort.col === col ? (sort.dir==='desc'?'↓':'↑') : '↕';
+
+  return (
+    <div className="p-8 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Data Inventory</h1>
+          <p className="text-sm text-gray-500">{records.length} records across {new Set(records.map(r=>r.systemId)).size} systems</p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-xl border border-gray-200 p-4 mb-4 flex flex-wrap gap-3">
+        <div className="flex gap-1.5">
+          <span className="text-xs text-gray-500 self-center mr-1">Sensitivity:</span>
+          {['all','P1','P2','P3','P0'].map(f => (
+            <button key={f} onClick={() => setFilter(f)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${filter===f ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+              {f === 'all' ? 'All' : f}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1.5">
+          <span className="text-xs text-gray-500 self-center mr-1">Risk:</span>
+          {[['all','All'],['high','High ≥70'],['medium','Medium'],['low','Low']].map(([v,l]) => (
+            <button key={v} onClick={() => setRiskFilter(v)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${riskFilter===v ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <span className="ml-auto text-xs text-gray-400 self-center">{filtered.length} result{filtered.length!==1?'s':''}</span>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState icon="🔍" title="No matching records" desc="Try adjusting your filters." />
+      ) : (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-200">
+              <tr>
+                {[['Data Type','dataType'],['System','systemName'],['Class','sensitivityClass'],['Risk Score','riskScore'],['Purpose','purpose'],['Retention','retentionPolicy']].map(([h,c]) => (
+                  <th key={c} className="text-left px-4 py-3 font-semibold text-gray-600 text-xs cursor-pointer hover:text-gray-900 select-none"
+                    onClick={() => toggleSort(c)}>
+                    {h} <span className="text-gray-400"><SortIcon col={c} /></span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(r => (
+                <React.Fragment key={r.id}>
+                  <tr className="border-b border-gray-100 hover:bg-gray-50 cursor-pointer" onClick={() => setExpanded(expanded===r.id ? null : r.id)}>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-gray-800">{r.dataType}</div>
+                      {r.involvesMinors && <span className="text-xs text-red-600 font-medium">⚠ Minors — S.9</span>}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-gray-500 max-w-[160px]"><div className="truncate">{r.systemName}</div></td>
+                    <td className="px-4 py-3"><SensBadge cls={r.sensitivityClass} small /></td>
+                    <td className="px-4 py-3"><RiskScore score={r.riskScore} size="sm" /></td>
+                    <td className="px-4 py-3 text-xs text-gray-500 max-w-[160px]"><div className="truncate">{r.purpose}</div></td>
+                    <td className="px-4 py-3">
+                      <span className={`text-xs px-1.5 py-0.5 rounded ${r.retentionRisk==='high'?'bg-red-100 text-red-700':r.retentionRisk==='medium'?'bg-yellow-100 text-yellow-700':'bg-green-100 text-green-700'}`}>
+                        {r.retentionPolicy}
+                      </span>
+                    </td>
+                  </tr>
+                  {expanded === r.id && (
+                    <tr className="bg-blue-50 border-b border-gray-100">
+                      <td colSpan={6} className="px-4 py-4">
+                        <div className="grid grid-cols-4 gap-4 text-xs">
+                          <div><span className="text-gray-500 block mb-1">Transfer Type</span>
+                            <span className={`px-2 py-1 rounded font-medium ${r.transferType==='cross-border'?'bg-red-100 text-red-700':r.transferType==='third-party'?'bg-orange-100 text-orange-700':'bg-green-100 text-green-700'}`}>
+                              {r.transferType==='cross-border'?'🌐 Cross-border':r.transferType==='third-party'?'📤 Third-party':'🔒 Internal only'}
+                            </span>
+                          </div>
+                          <div><span className="text-gray-500 block mb-1">Access Controls</span>
+                            <span className={`px-2 py-1 rounded font-medium ${r.accessControls==='none'?'bg-red-100 text-red-700':r.accessControls==='partial'?'bg-yellow-100 text-yellow-700':'bg-green-100 text-green-700'}`}>
+                              {r.accessControls==='none'?'⚠ None':r.accessControls==='partial'?'⚡ Partial':'✅ Robust'}
+                            </span>
+                          </div>
+                          <div><span className="text-gray-500 block mb-1">Source</span><span className="text-gray-700">{r.sourceRole}</span></div>
+                          <div><span className="text-gray-500 block mb-1">Discovered</span><span className="text-gray-700">{new Date(r.createdAt).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</span></div>
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-blue-200">
+                          <span className="text-xs text-gray-500">Full Purpose: </span>
+                          <span className="text-xs text-gray-700">{r.purpose}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   SESSIONS
+═══════════════════════════════════════════════════ */
+function SessionsPage({ state, setView }) {
+  const { sessions, records } = state;
+  return (
+    <div className="p-8 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Interview Sessions</h1>
+          <p className="text-sm text-gray-500">{sessions.length} session{sessions.length!==1?'s':''} completed</p>
+        </div>
+        <button onClick={() => setView('interview')}
+          className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors">
+          🎙️ New Interview
+        </button>
+      </div>
+
+      {sessions.length === 0 ? (
+        <EmptyState icon="🎙️" title="No sessions yet"
+          desc="Start your first stakeholder interview to begin building the data inventory."
+          action={<button onClick={() => setView('interview')} className="bg-blue-600 text-white px-6 py-2.5 rounded-lg text-sm font-semibold">Start First Interview</button>} />
+      ) : (
+        <div className="space-y-3">
+          {[...sessions].reverse().map((s, i) => {
+            const sessionRecords = records.filter(r => r.sessionId === s.id);
+            const p1 = sessionRecords.filter(r=>r.sensitivityClass==='P1').length;
+            return (
+              <div key={s.id} className="bg-white rounded-xl border border-gray-200 p-5 flex items-start gap-4 hover:border-blue-200 transition-colors">
+                <div className="w-10 h-10 bg-blue-100 rounded-xl flex items-center justify-center text-xl shrink-0">🎙️</div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-semibold text-gray-800">{s.stakeholderRole}</span>
+                    <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">Complete</span>
+                  </div>
+                  <div className="text-xs text-gray-500 mb-3">
+                    {s.department} · {s.sessionType === 'text' ? '💬 Text' : '🎙️ Voice'} · {new Date(s.completedAt || s.createdAt).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full">
+                      📋 {s.recordsExtracted} records extracted
+                    </span>
+                    <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full">
+                      🏗️ {s.systemsDiscovered} system{s.systemsDiscovered!==1?'s':''} discovered
+                    </span>
+                    {p1 > 0 && <span className="text-xs bg-red-100 text-red-700 px-2 py-1 rounded-full">⚠ {p1} P1 records</span>}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-xs text-gray-400">
+                    {s.completedAt ? Math.round((new Date(s.completedAt) - new Date(s.createdAt)) / 60000) + ' min' : ''}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {sessions.length > 0 && (
+        <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-5">
+          <h3 className="font-semibold text-blue-900 mb-2">📊 Coverage Analysis</h3>
+          <div className="grid grid-cols-3 gap-4 text-sm">
+            <div><div className="text-2xl font-bold text-blue-800">{sessions.length}</div><div className="text-blue-600 text-xs">Stakeholders interviewed</div></div>
+            <div><div className="text-2xl font-bold text-blue-800">{new Set(sessions.map(s=>s.department)).size}</div><div className="text-blue-600 text-xs">Departments covered</div></div>
+            <div><div className="text-2xl font-bold text-blue-800">{sessions.reduce((t,s)=>t+s.recordsExtracted,0)}</div><div className="text-blue-600 text-xs">Total records discovered</div></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   APP ROOT
+═══════════════════════════════════════════════════ */
+function App() {
+  const [view, setView] = useState('dashboard');
+  const [state, setState] = useState(() => loadState());
+
+  useEffect(() => { saveState(state); }, [state]);
+
+  function handleInterviewComplete({ systems, records, session }) {
+    setState(prev => ({
+      systems:  [...prev.systems,  ...systems],
+      records:  [...prev.records,  ...records],
+      sessions: [...prev.sessions, session],
+    }));
+    setView('inventory');
+  }
+
+  return (
+    <div className="flex h-screen overflow-hidden">
+      <Sidebar view={view} setView={setView} counts={{ records: state.records.length, sessions: state.sessions.length }} />
+      <main className="flex-1 overflow-auto bg-gray-50">
+        {view === 'dashboard'  && <Dashboard   state={state} setView={setView} />}
+        {view === 'interview'  && <InterviewPage onComplete={handleInterviewComplete} />}
+        {view === 'inventory'  && <InventoryPage state={state} />}
+        {view === 'sessions'   && <SessionsPage  state={state} setView={setView} />}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

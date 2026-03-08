@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DPDP Data Discovery Engine — PRD v0.2</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState } = React;
+
+    const MARKET_DATA = {
+      competitive_landscape: [
+        { name: "OneTrust", type: "Global Enterprise", price: "$50K–$200K/yr", indianPresence: "Limited", gap: "No DPDP-specific workflows, priced out of NGO range, English-only stakeholder interviews" },
+        { name: "Securiti.ai", type: "Global Mid-Market", price: "$20K–$80K/yr", indianPresence: "Growing", gap: "AI-driven but no voice support, complex setup for resource-limited orgs, no NGO discounting" },
+        { name: "DataGrail", type: "Global SMB", price: "$10K–$40K/yr", indianPresence: "Minimal", gap: "GDPR/CCPA focused, DPDP mapping not available, no stakeholder interview automation" },
+        { name: "Protecto.ai", type: "Indian Startup", price: "$5K–$15K/yr", indianPresence: "Strong", gap: "Focused on data masking/tokenisation, not data discovery or inventory building" },
+        { name: "Seclore / Kognitos", type: "Indian Enterprise", price: "$30K+/yr", indianPresence: "Strong", gap: "Document DRM focus, not structured personal data discovery across business systems" },
+        { name: "Spreadsheet + Consultant", type: "Dominant Reality", price: "₹2–10L project", indianPresence: "Universal", gap: "Manual, inconsistent, non-repeatable, no ongoing monitoring, consultant dependency" },
+      ],
+      dpdp_requirements: [
+        { clause: "Section 4", title: "Grounds for Processing", impact: "Critical", description: "Every data record must be tied to a lawful processing purpose. Discovery must capture PURPOSE for each data type — not just what data exists, but WHY it's collected." },
+        { clause: "Section 8(7)", title: "Data Retention Limits", impact: "High", description: "Data must be erased when purpose is fulfilled. Discovery must capture retention policy per system/data type to enable future deletion automation." },
+        { clause: "Section 9", title: "Processing of Children's Data", impact: "Critical", description: "Special obligations for data of minors. Discovery must flag any system collecting age/DOB and assess likelihood of minor data — especially relevant for NGOs serving children." },
+        { clause: "Section 10", title: "Significant Data Fiduciaries", impact: "High", description: "Organisations processing large volumes or sensitive data face heightened obligations. Risk scoring from discovery feeds into SDF determination." },
+        { clause: "Schedule", title: "Sensitive Personal Data", impact: "Critical", description: "Health, financial, biometric, caste, religion, sexual orientation data require explicit treatment. Auto-classification must specifically flag these categories." },
+        { clause: "Section 5", title: "Notice Requirements", impact: "Medium", description: "Organisations must give notice about data collected. Discovery outputs directly feed the notice drafting process — you can't write accurate notices without an inventory." },
+      ],
+      pain_points: [
+        { severity: "Critical", audience: "NGO Tech Teams", title: "No Developer Resources", description: "Most NGOs have 0–1 tech staff. Any solution requiring API integration, database setup, or code deployment is a non-starter. Setup must be zero-code." },
+        { severity: "Critical", audience: "All Stakeholders", title: "Staff Won't Fill Spreadsheets", description: "HR and programme staff refuse to complete 40-column Excel templates. Completion rates under 20% are common. Conversation-first is the only viable UX." },
+        { severity: "High", audience: "Compliance Leads", title: "Shadow Systems Invisible", description: "Undocumented WhatsApp groups, personal Google Sheets, and volunteer-managed databases hold huge amounts of personal data and never appear in formal IT audits." },
+        { severity: "High", audience: "Multi-org Networks", title: "Inconsistent Taxonomy", description: "When 10 NGOs in a network each discover data independently, results are incomparable. Shared classification schema is essential for federation." },
+        { severity: "High", audience: "Leadership", title: "No Risk Prioritisation", description: "Without risk scores, compliance teams can't answer 'where do we start?' and leadership can't allocate limited resources effectively." },
+        { severity: "Medium", audience: "Programme Staff", title: "Fear of Disclosure", description: "Staff worry that disclosing data practices will get them in trouble. Anonymised, non-punitive framing is essential to get honest responses from interviews." },
+      ],
+      classification_framework: {
+        categories: [
+          { code: "P1", label: "Sensitive Personal Data", color: "#DC2626", examples: ["Health/medical records", "Financial data (bank, salary)", "Biometric data", "Caste/religion/political views", "Sexual orientation", "Children's data"], dpdp_ref: "Schedule to DPDP Act" },
+          { code: "P2", label: "Personal Data", color: "#D97706", examples: ["Name + contact details", "Location data", "Employment history", "Family composition", "Educational records", "Photographs/videos"], dpdp_ref: "Section 2(t)" },
+          { code: "P3", label: "Pseudonymous / Contextually Personal", color: "#2563EB", examples: ["Internal IDs linkable to person", "Aggregated beneficiary data", "Anonymised but re-identifiable", "Device IDs / IP addresses"], dpdp_ref: "Recital guidance" },
+          { code: "P0", label: "Non-Personal / Public", color: "#16A34A", examples: ["Fully anonymised statistics", "Public programme information", "Org-level operational data"], dpdp_ref: "Section 2(t) exclusion" },
+        ]
+      },
+      risk_factors: [
+        { factor: "Data Sensitivity", weight: 35, description: "P1 = 35pts, P2 = 20pts, P3 = 10pts, P0 = 0pts" },
+        { factor: "Volume of Records", weight: 20, description: ">10K records = 20pts, 1K–10K = 12pts, <1K = 5pts" },
+        { factor: "Transfer to Third Parties", weight: 20, description: "Cross-border transfer = 20pts, domestic third party = 12pts, internal only = 0pts" },
+        { factor: "Retention vs. Purpose", weight: 15, description: "No retention policy = 15pts, exceeds stated purpose = 10pts, aligned = 0pts" },
+        { factor: "Security Controls", weight: 10, description: "No access controls = 10pts, partial = 5pts, robust = 0pts" },
+      ],
+      discovery_conversation_flow: [
+        { step: 1, phase: "Context Setting", questions: ["What is your role and which team/programme do you support?", "Roughly how many people does your team work with in a year (beneficiaries, staff, volunteers)?"], purpose: "Calibrate scope and set non-threatening tone" },
+        { step: 2, phase: "Systems Discovery", questions: ["What software tools or apps does your team use day-to-day?", "Do you use any spreadsheets, WhatsApp groups, or paper forms to track people?", "Does any data go to partner organisations or government portals?"], purpose: "Surface all data systems including shadow IT" },
+        { step: 3, phase: "Data Type Extraction", questions: ["For each system: what personal information do you collect about people?", "Do you ever collect health information, financial details, or family background?", "Do you work with children under 18? What data do you collect about them?"], purpose: "Identify sensitivity categories and trigger DPDP flags" },
+        { step: 4, phase: "Purpose & Retention", questions: ["Why do you collect [data type] — what do you use it for?", "How long do you keep this data? Do you delete it at any point?", "Who else in your organisation or outside can access this data?"], purpose: "Capture lawful basis, retention policy, access controls" },
+        { step: 5, phase: "Risk Indicators", questions: ["Has there ever been an incident where personal data was accidentally shared or accessed incorrectly?", "Do people whose data you collect know what you use it for?"], purpose: "Surface historical incidents and consent gaps" },
+      ],
+      mvp_features: [
+        { priority: "P0", feature: "Zolabs Conversation Flow", effort: "Medium", description: "Structured 15-min interview script with branching logic. Voice + text. Auto-transcript to structured API." },
+        { priority: "P0", feature: "Field Extraction Middleware", effort: "High", description: "Parse transcript → extract: system name, data types, purpose, retention, transfers, access controls." },
+        { priority: "P0", feature: "Auto-Classification Engine", effort: "Medium", description: "Map extracted data types to P0–P1 taxonomy using keyword + semantic matching. Flag sensitive categories." },
+        { priority: "P0", feature: "Risk Score Calculator", effort: "Low", description: "Weighted scoring across 5 risk factors → aggregate risk score 0–100 per data record." },
+        { priority: "P0", feature: "PostgreSQL Data Inventory Schema", effort: "Medium", description: "Organisation → System → DataRecord → RiskScore hierarchy. Multi-tenant from day 1." },
+        { priority: "P1", feature: "Deduplication Engine", effort: "High", description: "Merge records from multiple stakeholders mentioning the same system. Conflict resolution UI." },
+        { priority: "P1", feature: "Discovery Dashboard", effort: "Medium", description: "Coverage heatmap, risk distribution, top gaps, export to PDF/Excel for compliance reporting." },
+        { priority: "P2", feature: "NGO Client Onboarding", effort: "Low", description: "Config-only deployment: org name, logo, custom system list, stakeholder invite list. Zero rebuild." },
+      ],
+      db_schema: `organisations
+  └── id, name, type (edzola/ngo), created_at, config_json
+
+systems
+  └── id, org_id, name, vendor, category (hrms/crm/field-tool/shadow),
+      discovered_via (interview/import), last_verified_at
+
+data_records
+  └── id, system_id, data_type, sensitivity_class (P0-P1),
+      purpose, retention_policy, transfer_destination,
+      access_level, source_stakeholder_id, confidence_score
+
+risk_scores
+  └── id, record_id, sensitivity_pts, volume_pts, transfer_pts,
+      retention_pts, security_pts, total_score, calculated_at
+
+stakeholder_sessions
+  └── id, org_id, stakeholder_role, session_type (voice/text),
+      transcript_url, parsed_at, records_extracted`,
+    };
+
+    const Tab = ({ active, onClick, children }) => (
+      <button
+        onClick={onClick}
+        className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors whitespace-nowrap ${
+          active ? "bg-white text-blue-700 border-b-2 border-blue-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+        }`}
+      >
+        {children}
+      </button>
+    );
+
+    const Badge = ({ color, children }) => {
+      const colors = {
+        red: "bg-red-100 text-red-800",
+        orange: "bg-orange-100 text-orange-800",
+        blue: "bg-blue-100 text-blue-800",
+        green: "bg-green-100 text-green-800",
+        purple: "bg-purple-100 text-purple-800",
+        gray: "bg-gray-100 text-gray-700",
+      };
+      return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${colors[color] || colors.gray}`}>{children}</span>;
+    };
+
+    const Section = ({ title, subtitle, children }) => (
+      <div className="mb-8">
+        <h2 className="text-xl font-bold text-gray-900 mb-1">{title}</h2>
+        {subtitle && <p className="text-sm text-gray-500 mb-4">{subtitle}</p>}
+        {children}
+      </div>
+    );
+
+    function DPDPPrd() {
+      const [activeTab, setActiveTab] = useState("overview");
+
+      const tabs = [
+        { id: "overview", label: "📋 PRD Overview" },
+        { id: "market", label: "🔍 Market Research" },
+        { id: "compliance", label: "⚖️ DPDP Requirements" },
+        { id: "discovery", label: "🗣️ Discovery Flow" },
+        { id: "classification", label: "🏷️ Classification" },
+        { id: "schema", label: "🗄️ DB Schema" },
+        { id: "roadmap", label: "🗺️ Roadmap" },
+      ];
+
+      return (
+        <div className="min-h-screen bg-gray-50" style={{ fontFamily: "'Inter', sans-serif" }}>
+          {/* Header */}
+          <div className="bg-gradient-to-r from-blue-900 to-blue-700 text-white px-8 py-6">
+            <div className="max-w-6xl mx-auto">
+              <div className="flex items-center gap-3 mb-2">
+                <span className="bg-blue-500 text-white px-2 py-0.5 rounded text-xs font-bold uppercase tracking-wider">Edzola Internal</span>
+                <span className="text-blue-300 text-sm">PRD v0.2 · March 2026 · Enhanced with Market Research</span>
+              </div>
+              <h1 className="text-3xl font-bold mb-2">DPDP Data Discovery Engine</h1>
+              <p className="text-blue-200 text-lg">Phase 1: Identify — AI-Driven Stakeholder Interview &amp; Data Inventory</p>
+              <div className="flex flex-wrap gap-6 mt-4 text-sm text-blue-200">
+                <span>🎯 Target: 100% internal systems mapped</span>
+                <span>⏱️ 10–15 min per stakeholder</span>
+                <span>🏢 Reusable for NGO clients</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabs */}
+          <div className="bg-gray-100 border-b border-gray-200 px-8">
+            <div className="max-w-6xl mx-auto flex gap-1 pt-2 overflow-x-auto">
+              {tabs.map((t) => <Tab key={t.id} active={activeTab === t.id} onClick={() => setActiveTab(t.id)}>{t.label}</Tab>)}
+            </div>
+          </div>
+
+          <div className="max-w-6xl mx-auto px-8 py-8">
+
+            {/* OVERVIEW TAB */}
+            {activeTab === "overview" && (
+              <div>
+                <Section title="What We're Building" subtitle="Refined based on market research and DPDP Act analysis">
+                  <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+                    <p className="text-gray-700 leading-relaxed mb-4">
+                      The <strong>DPDP Data Discovery Engine</strong> is the foundational first step of Edzola's compliance platform.
+                      Before consent management, rights portals, or retention automation can exist — organisations must know <em>what data they have</em>.
+                      This tool automates that discovery through conversational AI interviews, turning unstructured human knowledge into a structured,
+                      risk-scored data inventory.
+                    </p>
+                    <div className="grid grid-cols-3 gap-4">
+                      {[
+                        { metric: "₹0 for NGO clients", label: "Target pricing (grant-subsidised)", color: "blue" },
+                        { metric: "~15 min", label: "Per stakeholder session (voice or text)", color: "green" },
+                        { metric: "90%+", label: "Auto-classification accuracy target", color: "purple" },
+                      ].map((m) => (
+                        <div key={m.label} className={`bg-${m.color}-50 border border-${m.color}-200 rounded-lg p-4 text-center`}>
+                          <div className="text-2xl font-bold text-gray-900">{m.metric}</div>
+                          <div className="text-xs text-gray-600 mt-1">{m.label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-6">
+                    <div className="bg-white rounded-xl border border-gray-200 p-5">
+                      <h3 className="font-bold text-gray-900 mb-3 flex items-center gap-2">✅ In Scope (v0.1 Prototype)</h3>
+                      {["Stakeholder conversation via Zolabs (voice + text)", "Transcript parsing & structured field extraction", "Sensitivity classification P0 / P1 / P2 / P3", "Deduplication across multiple stakeholders", "Risk score calculation per data record (0–100)", "Structured storage in PostgreSQL (multi-tenant)", "Discovery dashboard: coverage & risk view"].map((item) => (
+                        <div key={item} className="flex items-start gap-2 text-sm text-gray-700 py-1 border-b border-gray-100 last:border-0">
+                          <span className="text-green-500 mt-0.5">✓</span>{item}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="bg-white rounded-xl border border-gray-200 p-5">
+                      <h3 className="font-bold text-gray-900 mb-3">❌ Out of Scope (Later Phases)</h3>
+                      {["Consent form integration", "Data principal rights portal", "Encryption implementation", "Retention / deletion automation", "NGO client deployment (Phase 2)", "Legal / policy documentation", "Grievance redressal workflow"].map((item) => (
+                        <div key={item} className="flex items-start gap-2 text-sm text-gray-500 py-1 border-b border-gray-100 last:border-0">
+                          <span className="text-red-400 mt-0.5">✗</span>{item}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </Section>
+
+                <Section title="Revised Success Metrics">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Metric", "Target", "Why It Matters", "How Measured"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-semibold text-gray-700 border-b">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["Coverage", "100% of Edzola systems", "Can't comply with DPDP without full inventory", "% systems with at least 1 completed session"],
+                          ["Session completion", ">80% of invited stakeholders complete", "If people don't complete it, nothing else works", "Sessions completed / sessions initiated"],
+                          ["Session duration", "<15 min average", "Longer = drop-off, shorter = insufficient depth", "Median session time in Zolabs"],
+                          ["Classification accuracy", "≥90% correct without correction", "Manual corrections break scalability", "Spot-check 50 records per cohort"],
+                          ["Stakeholder coverage breadth", "≥3 departments / functions", "Shadow IT lives outside IT department", "Distinct roles completing sessions"],
+                          ["Reusability", "Zero rebuild for 1 NGO client", "Business model depends on this", "Time to onboard first external org"],
+                        ].map(([m, t, w, h], i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 font-medium text-gray-800">{m}</td>
+                            <td className="px-4 py-3 text-blue-700 font-semibold">{t}</td>
+                            <td className="px-4 py-3 text-gray-600">{w}</td>
+                            <td className="px-4 py-3 text-gray-500 text-xs">{h}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* MARKET RESEARCH TAB */}
+            {activeTab === "market" && (
+              <div>
+                <Section title="Competitive Landscape" subtitle="Why incumbents don't serve this market — and Edzola's opening">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden mb-6">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Player", "Type", "Price", "India NGO Fit", "Key Gap"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-semibold text-gray-700 border-b text-xs">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {MARKET_DATA.competitive_landscape.map((c, i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 font-semibold text-gray-800">{c.name}</td>
+                            <td className="px-4 py-3"><Badge color="gray">{c.type}</Badge></td>
+                            <td className="px-4 py-3 text-gray-600 font-mono text-xs">{c.price}</td>
+                            <td className="px-4 py-3">
+                              <span className={`font-semibold text-xs ${c.indianPresence === "Universal" ? "text-orange-600" : c.indianPresence === "Minimal" ? "text-red-500" : "text-gray-600"}`}>
+                                {c.indianPresence}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-gray-600 text-xs">{c.gap}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-5">
+                    <h3 className="font-bold text-blue-900 mb-2">🎯 Edzola's Market Positioning</h3>
+                    <p className="text-blue-800 text-sm">The dominant "solution" today is a consultant with a spreadsheet. No tool exists that combines <strong>conversational AI interviews</strong> + <strong>DPDP-specific classification</strong> + <strong>NGO-grade pricing</strong>. Edzola's moat is not technology — it's distribution (existing NGO relationships), domain specificity (DPDP + social sector data types), and mission alignment (NGOs trust NGOs).</p>
+                  </div>
+                </Section>
+
+                <Section title="Critical Pain Points" subtitle="Validated blockers that any solution must address">
+                  <div className="grid grid-cols-2 gap-4">
+                    {MARKET_DATA.pain_points.map((p, i) => (
+                      <div key={i} className="bg-white rounded-xl border border-gray-200 p-5">
+                        <div className="flex items-start justify-between mb-2">
+                          <Badge color={p.severity === "Critical" ? "red" : p.severity === "High" ? "orange" : "blue"}>{p.severity}</Badge>
+                          <span className="text-xs text-gray-400">{p.audience}</span>
+                        </div>
+                        <h4 className="font-bold text-gray-900 mt-2 mb-1">{p.title}</h4>
+                        <p className="text-sm text-gray-600">{p.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* COMPLIANCE TAB */}
+            {activeTab === "compliance" && (
+              <div>
+                <Section title="DPDP Act 2023 — Discovery Phase Requirements" subtitle="Each clause creates a specific data field that must be captured during discovery">
+                  <div className="space-y-4">
+                    {MARKET_DATA.dpdp_requirements.map((r, i) => (
+                      <div key={i} className="bg-white rounded-xl border border-gray-200 p-5 flex gap-4">
+                        <div className="shrink-0">
+                          <div className="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-1 rounded">{r.clause}</div>
+                        </div>
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-1">
+                            <h4 className="font-bold text-gray-900">{r.title}</h4>
+                            <Badge color={r.impact === "Critical" ? "red" : "orange"}>{r.impact}</Badge>
+                          </div>
+                          <p className="text-sm text-gray-600">{r.description}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+
+                <Section title="Mandatory Fields per Data Record" subtitle="Every extracted record must have these fields to satisfy DPDP audit readiness">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Field", "Source", "DPDP Clause", "Required?"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-semibold text-gray-700 border-b text-xs">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["system_name", "Interview", "S.4, S.8", "Mandatory"],
+                          ["data_type", "Interview + Classification Engine", "S.2(t), Schedule", "Mandatory"],
+                          ["sensitivity_class", "Auto-classified", "Schedule", "Mandatory"],
+                          ["processing_purpose", "Interview", "S.4, S.5", "Mandatory"],
+                          ["retention_policy", "Interview", "S.8(7)", "Mandatory"],
+                          ["transfer_destination", "Interview", "S.16 (cross-border)", "Mandatory if transfers exist"],
+                          ["third_party_processor", "Interview", "S.8(2)", "Conditional"],
+                          ["involves_minors", "Interview + Flag", "S.9", "Mandatory"],
+                          ["access_controls", "Interview", "S.8(4)", "Mandatory"],
+                          ["consent_mechanism", "Interview", "S.6", "Optional in v0.1"],
+                        ].map(([f, s, c, r], i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 font-mono text-xs text-blue-700">{f}</td>
+                            <td className="px-4 py-3 text-gray-600 text-xs">{s}</td>
+                            <td className="px-4 py-3 text-gray-500 text-xs">{c}</td>
+                            <td className="px-4 py-3">
+                              <Badge color={r === "Mandatory" ? "red" : r.startsWith("Conditional") ? "orange" : "gray"}>{r}</Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* DISCOVERY FLOW TAB */}
+            {activeTab === "discovery" && (
+              <div>
+                <Section title="Refined Stakeholder Interview Flow" subtitle="5-phase conversational structure for Zolabs — designed for non-technical staff">
+                  <div className="space-y-4">
+                    {MARKET_DATA.discovery_conversation_flow.map((phase, i) => (
+                      <div key={i} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                        <div className="bg-gray-50 px-5 py-3 flex items-center gap-3 border-b">
+                          <div className="w-7 h-7 rounded-full bg-blue-700 text-white text-sm font-bold flex items-center justify-center shrink-0">{phase.step}</div>
+                          <div>
+                            <span className="font-bold text-gray-900">{phase.phase}</span>
+                            <span className="text-xs text-gray-500 ml-3">{phase.purpose}</span>
+                          </div>
+                        </div>
+                        <div className="px-5 py-4 space-y-2">
+                          {phase.questions.map((q, j) => (
+                            <div key={j} className="flex items-start gap-2 text-sm">
+                              <span className="text-blue-500 mt-0.5 shrink-0">→</span>
+                              <span className="text-gray-700 italic">"{q}"</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+
+                <Section title="Conversation Design Principles" subtitle="Why the interview is structured this way">
+                  <div className="grid grid-cols-3 gap-4">
+                    {[
+                      { icon: "🛡️", title: "Non-Punitive Framing", desc: "Open with 'we're here to understand and protect your work' — never 'audit'. Staff fear disclosure; safety enables honesty." },
+                      { icon: "🔍", title: "Shadow IT Prompting", desc: "Explicitly ask about WhatsApp, personal Sheets, and paper forms. These never surface in IT-only audits but hold huge amounts of personal data." },
+                      { icon: "👦", title: "Minor Data Trigger", desc: "Always ask if the team works with children under 18. DPDP Section 9 obligations are the highest-risk area for NGOs serving children." },
+                      { icon: "🔄", title: "System-First, Data-Second", desc: "Start with 'what tools do you use' (less threatening) before asking 'what data do you collect'. Systems are a safer entry point." },
+                      { icon: "📝", title: "Purpose Before Classification", desc: "Capture WHY data is collected before classifying it. Purpose determines lawful basis, which determines classification approach." },
+                      { icon: "⚡", title: "Confidence Scoring", desc: "When stakeholder language is vague ('some personal info'), flag low confidence for human review rather than auto-classifying incorrectly." },
+                    ].map((p, i) => (
+                      <div key={i} className="bg-white rounded-xl border border-gray-200 p-4">
+                        <div className="text-2xl mb-2">{p.icon}</div>
+                        <h4 className="font-bold text-gray-900 text-sm mb-1">{p.title}</h4>
+                        <p className="text-xs text-gray-600">{p.desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* CLASSIFICATION TAB */}
+            {activeTab === "classification" && (
+              <div>
+                <Section title="Enhanced Classification Framework" subtitle="P0–P1 taxonomy aligned to DPDP Act Schedule and best practices">
+                  <div className="grid grid-cols-2 gap-4 mb-6">
+                    {MARKET_DATA.classification_framework.categories.map((cat) => (
+                      <div key={cat.code} className="bg-white rounded-xl border-2 overflow-hidden" style={{ borderColor: cat.color }}>
+                        <div className="px-5 py-3 text-white font-bold text-sm flex justify-between items-center" style={{ backgroundColor: cat.color }}>
+                          <span>{cat.code} — {cat.label}</span>
+                          <span className="text-xs opacity-75 font-normal">{cat.dpdp_ref}</span>
+                        </div>
+                        <div className="p-4">
+                          <div className="flex flex-wrap gap-1">
+                            {cat.examples.map((ex) => (
+                              <span key={ex} className="px-2 py-1 bg-gray-100 text-gray-700 rounded text-xs">{ex}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 mb-6">
+                    <h3 className="font-bold text-amber-900 mb-2">⚠️ NGO-Specific Classification Flags</h3>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        ["Beneficiary Health Data", "Always P1 — even if informally collected on paper forms"],
+                        ["Caste / Community Data", "P1 under DPDP Schedule — common in rural development programmes"],
+                        ["Children's Data (U18)", "Auto-escalate to P1 + flag Section 9 obligation regardless of data type"],
+                        ["Location of Vulnerable Persons", "Escalate to P1 — location of trafficking survivors, DV victims, etc."],
+                        ["Volunteer Financial Data", "P1 — bank details collected for stipend payments"],
+                        ["Donor PAN / Financial Info", "P1 — treated as financial personal data"],
+                      ].map(([type, note], i) => (
+                        <div key={i} className="flex items-start gap-2 text-sm">
+                          <span className="text-amber-600 shrink-0">⚠</span>
+                          <div><span className="font-semibold text-gray-800">{type}: </span><span className="text-gray-600">{note}</span></div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </Section>
+
+                <Section title="Risk Score Calculation" subtitle="Weighted 0–100 score per data record">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Risk Factor", "Max Points", "Scoring Logic"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-semibold text-gray-700 border-b">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {MARKET_DATA.risk_factors.map((r, i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 font-medium text-gray-800">{r.factor}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="w-24 bg-gray-200 rounded-full h-2">
+                                  <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${r.weight}%` }} />
+                                </div>
+                                <span className="font-bold text-blue-700">{r.weight}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-gray-600 text-xs">{r.description}</td>
+                          </tr>
+                        ))}
+                        <tr className="bg-blue-50">
+                          <td className="px-4 py-3 font-bold text-blue-900">Total</td>
+                          <td className="px-4 py-3 font-bold text-blue-900">100</td>
+                          <td className="px-4 py-3 text-blue-700 text-xs">Score ≥70 = High Risk · 40–69 = Medium · &lt;40 = Low</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* DB SCHEMA TAB */}
+            {activeTab === "schema" && (
+              <div>
+                <Section title="PostgreSQL Schema Design" subtitle="Multi-tenant from day 1 — same schema serves Edzola and NGO clients">
+                  <div className="bg-gray-900 rounded-xl p-6 text-green-300 font-mono text-sm mb-6 overflow-x-auto">
+                    <pre>{MARKET_DATA.db_schema}</pre>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-6">
+                    <div className="bg-white rounded-xl border border-gray-200 p-5">
+                      <h3 className="font-bold text-gray-900 mb-3">🔑 Multi-Tenancy Design</h3>
+                      <div className="space-y-3 text-sm text-gray-700">
+                        <div className="flex items-start gap-2"><span className="text-blue-500">→</span><span>All tables include <code className="bg-gray-100 px-1 rounded text-xs">org_id</code> foreign key — row-level security by tenant</span></div>
+                        <div className="flex items-start gap-2"><span className="text-blue-500">→</span><span>Config stored as JSON per org — custom system lists, branding, interview questions</span></div>
+                        <div className="flex items-start gap-2"><span className="text-blue-500">→</span><span>Stakeholder sessions linked to org — cross-org leakage impossible by design</span></div>
+                        <div className="flex items-start gap-2"><span className="text-blue-500">→</span><span>PostgreSQL Row Level Security policies enforced at DB layer, not just application layer</span></div>
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-xl border border-gray-200 p-5">
+                      <h3 className="font-bold text-gray-900 mb-3">🔄 Key Relationships</h3>
+                      <div className="space-y-3 text-sm text-gray-700">
+                        <div className="flex items-start gap-2"><span className="text-green-500">→</span><span>One system can have many data records (1:N)</span></div>
+                        <div className="flex items-start gap-2"><span className="text-green-500">→</span><span>One data record has exactly one risk score (1:1, recalculated on update)</span></div>
+                        <div className="flex items-start gap-2"><span className="text-green-500">→</span><span>Multiple stakeholder sessions can reference same system — dedup merges at record level</span></div>
+                        <div className="flex items-start gap-2"><span className="text-green-500">→</span><span>Confidence score on each record drives dashboard's "needs review" queue</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </Section>
+
+                <Section title="API Surface for Middleware">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-sm font-mono">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Endpoint", "Method", "Purpose"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-sans font-semibold text-gray-700 border-b text-xs">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["POST /sessions/ingest", "POST", "Receive Zolabs transcript, trigger extraction pipeline"],
+                          ["GET /sessions/:id/records", "GET", "Return extracted records awaiting review"],
+                          ["PATCH /records/:id", "PATCH", "Manual correction of auto-classified field"],
+                          ["GET /orgs/:id/inventory", "GET", "Full data inventory for an org — paginated"],
+                          ["GET /orgs/:id/dashboard", "GET", "Coverage %, risk distribution, top-risk records"],
+                          ["POST /records/deduplicate", "POST", "Merge duplicate records across sessions"],
+                        ].map(([endpoint, method, purpose], i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 text-blue-700 text-xs">{endpoint}</td>
+                            <td className="px-4 py-3">
+                              <Badge color={method === "POST" ? "green" : method === "PATCH" ? "orange" : "blue"}>{method}</Badge>
+                            </td>
+                            <td className="px-4 py-3 font-sans text-gray-600 text-xs">{purpose}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+              </div>
+            )}
+
+            {/* ROADMAP TAB */}
+            {activeTab === "roadmap" && (
+              <div>
+                <Section title="Feature Roadmap" subtitle="Prioritised build sequence for the prototype">
+                  <div className="space-y-3">
+                    {MARKET_DATA.mvp_features.map((f, i) => (
+                      <div key={i} className="bg-white rounded-xl border border-gray-200 p-4 flex items-start gap-4">
+                        <Badge color={f.priority === "P0" ? "red" : f.priority === "P1" ? "orange" : "blue"}>{f.priority}</Badge>
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-1">
+                            <h4 className="font-bold text-gray-900 text-sm">{f.feature}</h4>
+                            <span className="text-xs text-gray-400">Effort: {f.effort}</span>
+                          </div>
+                          <p className="text-sm text-gray-600">{f.description}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+
+                <Section title="Team &amp; Ownership">
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          {["Owner", "Role", "Immediate Action", "Deadline"].map((h) => (
+                            <th key={h} className="text-left px-4 py-3 font-semibold text-gray-700 border-b text-xs">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["Kavitha", "DPDP Compliance Lead", "Share data discovery Excel template as base schema for middleware field mapping", "Week 1"],
+                          ["Akshay", "Prototype Owner", "Identify developer/volunteer to build custom middleware. Review DB schema in this PRD.", "Week 1"],
+                          ["Rahul", "Zolabs", "Design conversation flow (Steps 1–5 in Discovery Flow tab). Build voice + text session", "Week 2"],
+                          ["Rajiv", "Compliance", "Validate classification framework against DPDP Act Schedule. Confirm P1 data type list", "Week 2"],
+                          ["Vishwa / Parthiban", "Sales/BD", "Identify 1–2 NGO pilot clients willing to be first external test of the engine", "Week 3"],
+                          ["Akshay + Dev", "Engineering", "Build middleware: transcript ingestion → field extraction → classification → risk score", "Week 4"],
+                        ].map(([owner, role, action, deadline], i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
+                            <td className="px-4 py-3 font-bold text-gray-800">{owner}</td>
+                            <td className="px-4 py-3 text-gray-500 text-xs">{role}</td>
+                            <td className="px-4 py-3 text-gray-700 text-xs">{action}</td>
+                            <td className="px-4 py-3"><Badge color={deadline === "Week 1" ? "red" : deadline === "Week 2" ? "orange" : "blue"}>{deadline}</Badge></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-5">
+                  <h3 className="font-bold text-blue-900 mb-2">🚀 First Milestone Definition</h3>
+                  <p className="text-blue-800 text-sm">Zolabs completes a full interview for ONE internal Edzola system (e.g., the HR/payroll tool). Transcript is received by middleware, parsed into ≥3 structured data records, each with sensitivity class and risk score, stored in PostgreSQL, and viewable in a basic inventory list. This end-to-end flow, however rough, is the prototype's first success gate.</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-gray-200 bg-white px-8 py-4 text-center text-xs text-gray-400">
+            DPDP Data Discovery Engine · PRD v0.2 · Edzola Internal · March 2026 · This is a living document
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<DPDPPrd />);
+  </script>
+</body>
+</html>
